@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="theme-color" content="#1a120a" />
+    <meta name="description" content="Brisenhafen – ein Mikro-Voxel 3D Action-RPG im Browser: NPCs, Quests, Wetter, God Rays." />
+    <title>Brisenhafen – Mikro-Voxel RPG</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23b5604a'/%3E%3Crect x='3' y='3' width='10' height='10' fill='%23ffd27a'/%3E%3Crect x='6' y='6' width='4' height='4' fill='%23fff1b8'/%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+
+    <!-- ================= HUD ================= -->
+    <div id="hud" class="hidden">
+      <div id="tracker">
+        <div id="fps"></div>
+        <div id="trackTitle"></div>
+        <div id="trackProg"></div>
+      </div>
+      <div id="bars">
+        <div class="bar hp"><div class="fill" id="hpFill"></div><span id="hpText">HP 100</span></div>
+        <div class="bar food"><div class="fill" id="foodFill"></div><span id="foodText">Food 94</span></div>
+        <div id="coins">⛁ 0</div>
+      </div>
+      <div id="mapWrap">
+        <canvas id="minimap" width="150" height="150"></canvas>
+        <div id="compass"></div>
+        <div id="clock"></div>
+      </div>
+      <div id="crosshair"><i></i><i></i><i></i><i></i></div>
+      <div id="mineBar"><div></div></div>
+      <div id="prompt"></div>
+      <div id="toasts"></div>
+      <div id="floats"></div>
+      <div id="hotbarWrap">
+        <div id="itemLabel"></div>
+        <div id="hotbar"></div>
+      </div>
+      <div id="version">Brisenhafen v1.0 · Mikro-Voxel RPG</div>
+      <div id="underwater"></div>
+    </div>
+
+    <!-- ================= TOUCH ================= -->
+    <div id="touch" class="hidden">
+      <div id="lookZone"></div>
+      <div id="stick"><div id="stickKnob"></div></div>
+      <div id="tbtns">
+        <button id="tAttack" class="tb big">⚔</button>
+        <button id="tUse" class="tb">▣</button>
+        <button id="tJump" class="tb">⤒</button>
+        <button id="tTalk" class="tb talk hidden">💬</button>
+      </div>
+      <div id="ttop">
+        <button id="tReload" class="tb small">↻</button>
+        <button id="tSprint" class="tb small">»</button>
+        <button id="tInv" class="tb small">🎒</button>
+        <button id="tQuest" class="tb small">📜</button>
+        <button id="tPause" class="tb small">II</button>
+      </div>
+    </div>
+
+    <!-- ================= DIALOG ================= -->
+    <div id="dialog" class="panel hidden">
+      <div id="portraitWrap"><canvas id="portrait" width="180" height="180"></canvas></div>
+      <div id="dlgBody">
+        <div id="dlgName"></div>
+        <div id="dlgText"></div>
+        <div id="dlgOpts"></div>
+      </div>
+    </div>
+
+    <!-- ================= GENERIC WINDOW ================= -->
+    <div id="window" class="panel hidden">
+      <div id="winHead"><span id="winTitle"></span><button id="winClose">✕</button></div>
+      <div id="winBody"></div>
+    </div>
+
+    <!-- ================= MAIN MENU ================= -->
+    <div id="menu" class="hidden">
+      <div id="menuInner">
+        <div id="logo">
+          <div class="l1">BRISENHAFEN</div>
+          <div class="l2">Ein Mikro-Voxel Action-RPG</div>
+        </div>
+        <div id="menuBtns"></div>
+        <div id="menuFoot">WASD · Maus · E sprechen · Touch auf dem Handy</div>
+      </div>
+    </div>
+
+    <div id="loading">
+      <div class="lbox">
+        <div class="ltitle">BRISENHAFEN</div>
+        <div id="loadText">Lade Welt …</div>
+        <div class="lbar"><div id="loadFill"></div></div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,79 @@
+# ⚓ Brisenhafen – Mikro-Voxel 3D Action-RPG
+
+Ein First-Person-Voxel-RPG für den Browser (PC & Smartphone), gebaut mit **Vite + TypeScript + Three.js**.
+Alles besteht aus feinen Mikro-Voxeln (16 Sub-Voxel pro Block): die Hafenstadt mit begehbarem Laden, Taverne,
+Werkstatt, Wachturm und Wetterschrein, die Bewohner hinter ihren Tresen, Requisiten, Waffen, Ooze-Monster,
+Partikel und Lichtquellen.
+
+**▶ Spielen:** https://felixwrk.github.io/Voxel-/
+
+| Laden & Händler | Stadt & Quest-Dialog |
+|---|---|
+| ![Innenraum](docs/screenshots/01-interior-and-shopkeeper.png) | ![Stadt](docs/screenshots/02-town-and-quests.png) |
+| **Sonnenstrahlen (God Rays)** | **Abendsonne durchs Tavernenfenster** |
+| ![God Rays](docs/screenshots/03-weather-and-sunbeams.png) | ![Fenster](docs/screenshots/05-sunbeams-through-window.png) |
+
+<img src="docs/screenshots/04-mobile-view.png" width="260" alt="Smartphone-Ansicht mit Touch-Steuerung und Regen">
+
+## Features
+
+- **Mikro-Voxel überall** – Requisiten (Laternen, Schiffsmodelle, Regale voller Krüge, Fässer, Truhen, Bilder,
+  Totenkopf- und Gildenbanner), NPCs, Ooze, Waffen und Werkzeuge werden aus Voxel-Rastern mit Face-Culling,
+  Ambient Occlusion und Emissive-Kanal gebaut. Requisiten nutzen `THREE.InstancedMesh`.
+- **Prozedurale Welt** mit Chunk-Streaming (gestaffeltes Meshing nach Zeitbudget): Hafenstadt, Wälder, Hügel,
+  Täler, verschneite Gebirge im Norden, Wüste mit Oasen im Süden, Küste und Meer im Osten, Höhlen, Erze und
+  Ruinen im Westen. Simplex-/Ridged-Noise, Seed wählbar.
+- **Licht** – Himmels-, Sonnen-/Mond- und warmes, flackerndes Laternenlicht pro Vertex, Glow-Halos,
+  Laterne in der Hand als dynamisches Licht, Mündungsblitz.
+- **Wetter** – Tag-Nacht-Zyklus mit Voxel-Sonne, -Mond, Sternen und Voxel-Wolken; Klar, Bewölkt, Neblig, Regen,
+  Gewitter (Blitze + Donner), Schnee. **God Rays** als Post-Processing (Okklusionsmaske + radialer Blur):
+  Sonnenstrahlen durch Wolkenlücken, Baumkronen, Gassen und Fenster.
+- **NPCs & Dialoge** – Händler Gustav, Hauptfrau Erin, Baumeister Bruno, Wetter-Magierin Nimbus, Erkunderin Kira,
+  Wirtin Marla u. a. mit „!“/„?“/Sprechblasen-Symbol, 3D-Voxel-Porträt, Schreibmaschinentext und Stimm-Beeps.
+- **12 Quests** – Kampf, Sammeln, Handel, Bauen/Reparieren, Erkundung und Wetter.
+- **HUD** – Quest-Tracker, FPS/Frametime, HP/Food, runde Kompass-Minimap, dynamisches Fadenkreuz, Hotbar mit
+  Munitionsanzeige; Inventar, Laden, Quest-Tagebuch, Einstellungen, Hauptmenü mit Live-Kamera.
+- **Speichern** in `localStorage` (Quests, Inventar, HP/Food, Bauwerke, Uhrzeit, Wetter).
+
+## Steuerung
+
+| PC | Aktion | Smartphone |
+|---|---|---|
+| W A S D | Laufen | Stick links (ganz nach vorn = Sprint) |
+| Maus | Umsehen | rechte Bildschirmhälfte wischen |
+| Linksklick | Angreifen / Schießen / Abbauen (halten) | ⚔ |
+| Rechtsklick | Platzieren / Essen / Nachladen | ▣ |
+| Leertaste | Springen / Schwimmen | ⤒ |
+| E | Sprechen | 💬 |
+| R | Nachladen | ↻ |
+| Shift | Sprinten | » |
+| 1–9 / Mausrad | Hotbar | Hotbar antippen |
+| I / Tab · J / Q · Esc | Inventar · Quests · Pause | 🎒 · 📜 · II |
+
+## Erste Quests
+
+1. **Erin:** *Besiege die Ooze in der Stadt* (13 Ooze) – startet automatisch.
+2. **Gustav:** *Proviant für die Reise* → *Eisen für die Schmiede*.
+3. **Bruno:** *Holz für den neuen Steg* → *Licht für die Gassen* → *Repariere die Mauer*.
+4. **Nimbus:** *Die Sprache des Himmels* (Regen beschwören) → *Herz des Gewitters*; danach jedes Wetter wählbar.
+5. **Kira:** *Der Blick vom Nordgipfel* → *Die Oase im Süden* → *Die alten Ruinen*.
+
+## Entwicklung
+
+```bash
+npm install
+npm run dev            # http://localhost:5173/Voxel-/
+npm run build          # Produktions-Build nach dist/
+npm run fetch-textures # lädt das Internet-Texturpaket nach public/textures/
+npm run screenshots    # Playwright-Screenshots nach docs/screenshots/ (BASE_URL setzen)
+```
+
+Deployment: `.github/workflows/deploy.yml` baut bei jedem Push auf `main` und veröffentlicht über GitHub Pages.
+
+## Credits & Lizenzen
+
+- Code: MIT.
+- Standard-Texturen: prozedural erzeugtes „HD Micro-Voxel Pack“ (32/64/128 px), Teil dieses Projekts.
+- Optionales Internet-Texturpaket: **ProgrammerArt** von deathcap – https://github.com/deathcap/ProgrammerArt –
+  Lizenz **CC BY 4.0** (in den Einstellungen umschaltbar, Lizenztext in `public/textures/programmerart/`).
+- Three.js (MIT).
