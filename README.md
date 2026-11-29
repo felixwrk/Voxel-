@@ -68,7 +68,7 @@ npm run fetch-textures # lädt das Internet-Texturpaket nach public/textures/
 npm run screenshots    # Playwright-Screenshots nach docs/screenshots/ (BASE_URL setzen)
 ```
 
-Deployment: `.github/workflows/deploy.yml` baut bei jedem Push auf `main` und veröffentlicht über GitHub Pages.
+Deployment: `.github/workflows/deploy.yml` baut bei jedem Push auf `main` mit Vite und veröffentlicht `dist/` auf dem Branch `gh-pages` (GitHub Pages).
 
 ## Credits & Lizenzen
 
