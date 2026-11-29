@@ -11,7 +11,8 @@ import { VoxelModel, EMISSIVE } from './voxelmodel';
 // sword blade, pickaxe tip and pistol barrel point toward the crosshair.
 // ---------------------------------------------------------------------------
 
-type Anim = 'swing' | 'shoot' | 'reload' | 'mine' | 'place' | 'eat' | 'equip' | null;
+type Anim = 'swing' | 'swing2' | 'swing3' | 'shoot' | 'reload' | 'mine' | 'place' | 'eat' | 'equip' | null;
+const _a = new THREE.Vector3(), _b = new THREE.Vector3();
 type Rot = ['x' | 'y' | 'z', number];
 interface Grip { pos: [number, number, number]; rot: Rot[]; scale: number; muzzle?: [number, number, number] }
 
@@ -56,6 +57,7 @@ export class ViewModel {
   private sway = new THREE.Vector2();
   private flashT = 0;
   mining = false;
+  blockHold = 0; // 0..1 shield/parry pose
   private portrait = false;
 
   constructor() {
@@ -156,6 +158,27 @@ export class ViewModel {
         pz += -0.1 * slash;
         break;
       }
+      case 'swing2': {
+        // backhand: left → right
+        const wind = k < 0.2 ? k / 0.2 : 1 - Math.min(1, (k - 0.2) / 0.4);
+        const slash = k < 0.2 ? 0 : Math.sin(Math.min(1, (k - 0.2) / 0.8) * Math.PI);
+        rz += -0.45 * wind + 0.9 * slash;
+        ry += -0.4 * wind + 0.2 * slash;
+        px += -0.18 * wind + 0.1 * slash;
+        rx += -0.3 * slash;
+        pz += -0.1 * slash;
+        break;
+      }
+      case 'swing3': {
+        // overhead finisher
+        const wind = k < 0.3 ? k / 0.3 : 1 - Math.min(1, (k - 0.3) / 0.3);
+        const slam = k < 0.3 ? 0 : Math.sin(Math.min(1, (k - 0.3) / 0.7) * Math.PI);
+        rx += 0.8 * wind - 1.25 * slam;
+        py += 0.12 * wind - 0.08 * slam;
+        pz += -0.16 * slam;
+        px += -0.08 * slam;
+        break;
+      }
       case 'mine':
       case 'place': {
         rx += -0.75 * sn;
@@ -184,6 +207,10 @@ export class ViewModel {
         rx += 0.5 * (1 - k);
         break;
     }
+    if (this.blockHold > 0) {
+      const b = this.blockHold;
+      rz += 1.25 * b; rx += 0.25 * b; px += -0.2 * b; py += 0.1 * b; ry += -0.35 * b;
+    }
     if (k >= 1 && this.anim) {
       if (this.anim === 'mine' && this.mining) this.play('mine', 0.32);
       else this.anim = null;
@@ -192,10 +219,10 @@ export class ViewModel {
     const gp = this.holder.position;
     this.root.position.set(px, py, pz);
     this.root.rotation.set(rx, ry, rz);
-    this.root.position.add(gp.clone().sub(gp.clone().applyEuler(this.root.rotation)));
+    this.root.position.add(_a.copy(gp).sub(_b.copy(gp).applyEuler(this.root.rotation)));
     this.flashT -= dt;
     this.flash.visible = this.flashT > 0;
     if (this.flash.visible) this.flash.rotation.z = Math.random() * 6;
-    this.mat.uniforms.uLocalLight.value.set(Math.max(0.6, o.sky), Math.min(1, Math.sqrt(o.block) + 0.15 + (this.flashT > 0 ? 1 : 0)));
+    this.mat.uniforms.uLocalLight.value.set(Math.max(0.22, o.sky), Math.min(1, Math.sqrt(o.block) + 0.15 + (this.flashT > 0 ? 1 : 0)));
   }
 }

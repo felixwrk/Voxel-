@@ -7,14 +7,14 @@ export enum B {
   PLANKS, BRICK, GLASS, ROOF, PLASTER, BEAM, IRON_ORE, GOLD_ORE, COAL_ORE, CACTUS,
   SANDSTONE, BEDROCK, FLOOR, CLOTH, LANTERN, TORCH, CRATE, BOOKSHELF, GRAVEL, MOSSY,
   HAY, PINE_LEAVES, FLOWER_RED, FLOWER_YELLOW, TUFT, SHIP, CANDLE, BARREL, FLOWERPOT, DARK_BRICK,
-  SNOW_LEAVES, CRYSTAL, COUNTER, FRAME, TALLGRASS, DRYGRASS,
+  SNOW_LEAVES, CRYSTAL, COUNTER, FRAME, TALLGRASS, DRYGRASS, METAL, CRYSTALROCK, PATH, BONE,
 }
 
 export const TILE_NAMES = [
   'grass_top', 'grass_side', 'dirt', 'stone', 'cobble', 'sand', 'snow', 'snow_side', 'water', 'log_top',
   'log_side', 'leaves', 'planks', 'brick', 'glass', 'roof', 'plaster', 'beam', 'iron_ore', 'gold_ore',
   'coal_ore', 'cactus_side', 'cactus_top', 'sandstone', 'bedrock', 'floor', 'cloth', 'crate', 'bookshelf', 'gravel',
-  'mossy', 'hay', 'hay_top', 'pine_leaves', 'dark_brick', 'snow_leaves', 'sandstone_top', 'glass_pane', 'tallgrass', 'drygrass',
+  'mossy', 'hay', 'hay_top', 'pine_leaves', 'dark_brick', 'snow_leaves', 'sandstone_top', 'glass_pane', 'tallgrass', 'drygrass', 'metal', 'crystalrock', 'path', 'bone',
 ] as const;
 export type TileName = (typeof TILE_NAMES)[number];
 export const TILE: Record<string, number> = {};
@@ -89,6 +89,10 @@ def(B.CRYSTAL, { name: 'Wetterkristall', model: 'crystal', solid: true, opaque: 
 def(B.FRAME, { name: 'Fensterrahmen', tiles: t3('beam'), solid: true, opaque: true, hardness: 0.8, tool: 'axe', drop: 'beam', map: 0x5a3a22 });
 def(B.TALLGRASS, { name: 'Hohes Gras', tiles: t3('tallgrass'), solid: false, opaque: false, cutout: true, hardness: 0.05, tool: 'any', map: 0x6aa832 });
 def(B.DRYGRASS, { name: 'Trockenes Gras', tiles: t3('drygrass'), solid: false, opaque: false, cutout: true, hardness: 0.05, tool: 'any', map: 0xb0b84a });
+def(B.METAL, { name: 'Eisen', tiles: t3('metal'), solid: true, opaque: true, hardness: 9, map: 0x4a4e56 });
+def(B.CRYSTALROCK, { name: 'Kristallgestein', tiles: t3('crystalrock'), solid: true, opaque: true, hardness: 9, map: 0x4a6aa8 });
+def(B.PATH, { name: 'Pfad', tiles: t3('path'), solid: true, opaque: true, hardness: 1, map: 0xa88a5a });
+def(B.BONE, { name: 'Knochen', tiles: t3('bone'), solid: true, opaque: true, hardness: 1, map: 0xe8e0c8 });
 def(B.COUNTER, { name: 'Tresen', model: 'counter', solid: true, opaque: false, hardness: 1.2, tool: 'axe', drop: 'planks', map: 0x8a5a32 });
 
 export const BLOCKS = defs;

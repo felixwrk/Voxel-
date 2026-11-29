@@ -1,149 +1,17 @@
 import { B } from './blocks';
+import { WB, HouseOpts } from './wb';
 
 // ---------------------------------------------------------------------------
-// The harbour town "Brisenhafen" around the world origin.
-// +X = east (harbour/sea), -Z = north (mountains), +Z = south (desert), -X = west (forest)
+// The harbour town "Brisenhafen" (start area). Layout in 1 m cells, built
+// with fine 0.125 m mini-voxel detail by the WB builder.
+// +X = east (harbour), -X = west (path to the forest, ruins and dungeons)
 // ---------------------------------------------------------------------------
 
-export const GY = 26; // ground surface block
-export const F0 = 27; // first air layer (feet level)
+export const GY = 7; // ground cell (top surface at y = 8)
+export const F0 = 8; // floor level
 export const TOWN_R = 58;
 
-export interface PropPlacement { type: string; x: number; y: number; z: number; rot: number; light?: number; anim?: 'banner' | 'spin' }
-export interface NpcSpawn { id: string; x: number; y: number; z: number; rot: number; wander?: number }
-export interface TownData {
-  blocks: Map<number, number>;
-  props: PropPlacement[];
-  npcs: NpcSpawn[];
-  oozeSpawns: [number, number][];
-  lights: { x: number; y: number; z: number; r: number }[];
-  landmarks: Record<string, [number, number, number]>;
-}
-
-export const tkey = (x: number, y: number, z: number) => (x + 4096) * 1048576 + (z + 4096) * 128 + y;
-export const tkeyDecode = (k: number): [number, number, number] => {
-  const y = k % 128;
-  const rest = (k - y) / 128;
-  const z = (rest % 8192) - 4096;
-  const x = Math.floor(rest / 8192) - 4096;
-  return [x, y, z];
-};
-
-type Side = 'n' | 's' | 'e' | 'w';
-interface HouseOpts {
-  x0: number; z0: number; x1: number; z1: number; h: number;
-  wall: B; band?: B; beams?: boolean; floor: B; roof: B; ceiling?: B;
-  door: { side: Side; at: number; w: number };
-  windows: { side: Side; at: number; w?: number; y?: number; hgt?: number }[];
-  ridge: 'x' | 'z';
-}
-
-class Builder {
-  blocks = new Map<number, number>();
-  props: PropPlacement[] = [];
-  npcs: NpcSpawn[] = [];
-  lights: { x: number; y: number; z: number; r: number }[] = [];
-  set(x: number, y: number, z: number, id: B) {
-    this.blocks.set(tkey(x, y, z), id);
-  }
-  fill(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, id: B) {
-    for (let x = Math.min(x0, x1); x <= Math.max(x0, x1); x++)
-      for (let y = Math.min(y0, y1); y <= Math.max(y0, y1); y++)
-        for (let z = Math.min(z0, z1); z <= Math.max(z0, z1); z++) this.set(x, y, z, id);
-  }
-  prop(type: string, x: number, y: number, z: number, rot = 0, light?: number, anim?: PropPlacement['anim']) {
-    this.props.push({ type, x, y, z, rot, light, anim });
-    if (light) this.lights.push({ x, y: y + 0.4, z, r: light });
-  }
-  /** wall cell coordinates for side/offset */
-  wallCell(o: HouseOpts, side: Side, at: number): [number, number] {
-    if (side === 'n') return [at, o.z0];
-    if (side === 's') return [at, o.z1];
-    if (side === 'w') return [o.x0, at];
-    return [o.x1, at];
-  }
-  house(o: HouseOpts) {
-    const top = F0 + o.h - 1;
-    // floor
-    this.fill(o.x0, GY, o.z0, o.x1, GY, o.z1, o.floor);
-    this.fill(o.x0, GY - 1, o.z0, o.x1, GY - 1, o.z1, B.COBBLE);
-    // clear interior
-    this.fill(o.x0 + 1, F0, o.z0 + 1, o.x1 - 1, top, o.z1 - 1, B.AIR);
-    // walls
-    for (let y = F0; y <= top; y++) {
-      const mat = o.band && y === top - 1 ? o.band : o.wall;
-      for (let x = o.x0; x <= o.x1; x++) {
-        this.set(x, y, o.z0, mat);
-        this.set(x, y, o.z1, mat);
-      }
-      for (let z = o.z0; z <= o.z1; z++) {
-        this.set(o.x0, y, z, mat);
-        this.set(o.x1, y, z, mat);
-      }
-    }
-    // timber framing
-    for (let y = F0; y <= top; y++) for (const [x, z] of [[o.x0, o.z0], [o.x1, o.z0], [o.x0, o.z1], [o.x1, o.z1]]) this.set(x, y, z, B.BEAM);
-    if (o.beams) {
-      for (let x = o.x0; x <= o.x1; x++) { this.set(x, top, o.z0, B.BEAM); this.set(x, top, o.z1, B.BEAM); this.set(x, F0, o.z0, B.BEAM); this.set(x, F0, o.z1, B.BEAM); }
-      for (let z = o.z0; z <= o.z1; z++) { this.set(o.x0, top, z, B.BEAM); this.set(o.x1, top, z, B.BEAM); this.set(o.x0, F0, z, B.BEAM); this.set(o.x1, F0, z, B.BEAM); }
-      for (let x = o.x0 + 4; x < o.x1; x += 4) for (let y = F0; y <= top; y++) { this.set(x, y, o.z0, B.BEAM); this.set(x, y, o.z1, B.BEAM); }
-      for (let z = o.z0 + 4; z < o.z1; z += 4) for (let y = F0; y <= top; y++) { this.set(o.x0, y, z, B.BEAM); this.set(o.x1, y, z, B.BEAM); }
-    }
-    // ceiling
-    this.fill(o.x0, top + 1, o.z0, o.x1, top + 1, o.z1, o.ceiling ?? B.BEAM);
-    // gable roof
-    if (o.ridge === 'x') {
-      for (let k = 0; ; k++) {
-        const za = o.z0 - 1 + k, zb = o.z1 + 1 - k, y = top + 2 + k;
-        if (za > zb) break;
-        for (let x = o.x0 - 1; x <= o.x1 + 1; x++) { this.set(x, y, za, B.ROOF); this.set(x, y, zb, B.ROOF); }
-        if (k > 0) for (let z = za + 1; z < zb; z++) { this.set(o.x0, y, z, o.wall === B.BRICK ? B.BRICK : B.PLASTER); this.set(o.x1, y, z, o.wall === B.BRICK ? B.BRICK : B.PLASTER); }
-        if (zb - za <= 1) break;
-      }
-    } else {
-      for (let k = 0; ; k++) {
-        const xa = o.x0 - 1 + k, xb = o.x1 + 1 - k, y = top + 2 + k;
-        if (xa > xb) break;
-        for (let z = o.z0 - 1; z <= o.z1 + 1; z++) { this.set(xa, y, z, B.ROOF); this.set(xb, y, z, B.ROOF); }
-        if (k > 0) for (let x = xa + 1; x < xb; x++) { this.set(x, y, o.z0, o.wall === B.BRICK ? B.BRICK : B.PLASTER); this.set(x, y, o.z1, o.wall === B.BRICK ? B.BRICK : B.PLASTER); }
-        if (xb - xa <= 1) break;
-      }
-    }
-    // windows
-    for (const w of o.windows) {
-      const ww = w.w ?? 2, wy = w.y ?? F0 + 1, wh = w.hgt ?? 2;
-      for (let i = 0; i < ww; i++) {
-        const [x, z] = this.wallCell(o, w.side, w.at + i);
-        for (let y = wy; y < wy + wh; y++) this.set(x, y, z, B.GLASS);
-      }
-    }
-    // door
-    for (let i = 0; i < o.door.w; i++) {
-      const [x, z] = this.wallCell(o, o.door.side, o.door.at + i);
-      this.set(x, F0, z, B.AIR);
-      this.set(x, F0 + 1, z, B.AIR);
-      this.set(x, F0 + 2, z, B.BEAM);
-    }
-  }
-  lanternPost(x: number, z: number) {
-    this.set(x, F0, z, B.BEAM);
-    this.set(x, F0 + 1, z, B.BEAM);
-    this.set(x, F0 + 2, z, B.LANTERN);
-  }
-  tree(x: number, z: number, h = 5) {
-    for (let y = F0; y < F0 + h; y++) this.set(x, y, z, B.LOG);
-    for (let dy = -2; dy <= 2; dy++)
-      for (let dx = -2; dx <= 2; dx++)
-        for (let dz = -2; dz <= 2; dz++) {
-          if (dx * dx + dy * dy * 1.4 + dz * dz > 6.5) continue;
-          const k = tkey(x + dx, F0 + h + dy, z + dz);
-          if (!this.blocks.has(k)) this.blocks.set(k, B.LEAVES);
-        }
-  }
-}
-
-export function buildTown(): TownData {
-  const t = new Builder();
+export function buildTown(t: WB) {
 
   // ---------------- roads & plaza
   for (let x = -56; x <= 54; x++) for (let z = -2; z <= 2; z++) t.set(x, GY, z, (x + z) % 7 === 0 ? B.GRAVEL : B.COBBLE);
@@ -308,7 +176,7 @@ export function buildTown(): TownData {
   for (let x = -18; x <= -11; x++) for (const z of [6, 13]) if ((x + z) % 2) t.set(x, F0 + 13, z, B.COBBLE);
   for (let z = 6; z <= 13; z++) for (const x of [-18, -11]) if ((x + z) % 2) t.set(x, F0 + 13, z, B.COBBLE);
   t.set(-14, F0, 7, B.AIR); t.set(-14, F0 + 1, 7, B.AIR); t.set(-15, F0, 7, B.AIR); t.set(-15, F0 + 1, 7, B.AIR);
-  for (const y of [F0 + 4, F0 + 8]) { t.set(-17, y, 9, B.GLASS); t.set(-12, y, 10, B.GLASS); }
+  for (const y of [F0 + 4, F0 + 8]) { t.window('x', -17, 9.125, 9.875, y, y + 1, 1); t.window('x', -12, 10.125, 10.875, y, y + 1, 1); }
   t.set(-12, F0 + 13, 12, B.LANTERN);
   t.prop('banner_guild', -14.5, F0 + 6, 6.85, Math.PI, undefined, 'banner');
   t.prop('weapon_rack', -10.9, F0 + 1, 10, Math.PI / 2);
@@ -333,7 +201,7 @@ export function buildTown(): TownData {
   // ======================================================== HARBOUR
   // quay wall
   for (let z = -46; z <= 46; z++) {
-    for (let y = 14; y <= GY; y++) t.set(55, y, z, B.COBBLE);
+    for (let y = -5; y <= GY; y++) t.set(55, y, z, B.COBBLE);
     for (let x = 50; x <= 54; x++) t.set(x, GY, z, (x + z) % 5 === 0 ? B.GRAVEL : B.COBBLE);
   }
   t.house({
@@ -351,24 +219,26 @@ export function buildTown(): TownData {
   t.prop('bed', 40, F0, -9.5, Math.PI / 2);
   t.set(48, F0, -14, B.BARREL);
   // pier
-  for (let x = 56; x <= 82; x++) for (let z = -2; z <= 2; z++) t.set(x, 25, z, B.PLANKS);
-  for (let x = 56; x <= 82; x += 4) for (const z of [-2, 2]) { for (let y = 14; y <= 24; y++) t.set(x, y, z, B.BEAM); t.set(x, 26, z, B.BEAM); }
-  t.set(82, 27, -2, B.LANTERN); t.set(82, 27, 2, B.LANTERN); t.set(68, 27, 2, B.LANTERN);
-  t.prop('rope', 60, 26, 1.4, 0);
-  t.prop('barrel', 78, 26, -1.3, 0);
-  t.prop('crate_small', 77, 26, -1.5, 0.3);
-  t.prop('fishbasket', 64, 26, -1.3, 1.1);
+  t.box(56, 6.5, -2, 83, 6.75, 3, B.PLANKS);
+  for (let x = 56; x <= 82; x++) t.box(x + 0.9375 - 0.0625, 6.625, -2, x + 1, 6.75, 3, B.BEAM);
+  for (let x = 56; x <= 82; x += 4) for (const z of [-2, 2]) { t.box(x + 0.25, -5, z + 0.25, x + 0.75, 7.5, z + 0.75, B.BEAM); }
+  t.box(56, 7.25, -1.875, 83, 7.375, -1.625, B.BEAM); t.box(56, 7.25, 2.625, 83, 7.375, 2.875, B.BEAM);
+  for (const [x, z] of [[82.5, -1.5], [82.5, 2.5], [68.5, 2.5]]) t.prop('lantern', x, 6.75, z, 0, 9, undefined, 0.7);
+  t.prop('rope', 60, 6.75, 1.4, 0);
+  t.prop('barrel', 78, 6.75, -1.3, 0);
+  t.prop('crate_small', 77, 6.75, -1.5, 0.3);
+  t.prop('fishbasket', 64, 6.75, -1.3, 1.1);
   // small sail boat
   for (let x = 66; x <= 74; x++) {
     const w = x === 66 || x === 74 ? 0 : 1;
-    for (let z = 5 - w; z <= 5 + w; z++) t.set(x, 24, z, B.PLANKS);
-    t.set(x, 25, 5 - w, B.BEAM);
-    t.set(x, 25, 5 + w, B.BEAM);
+    t.box(x, 4.625, 5 - w, x + 1, 5, 6 + w, B.PLANKS);
+    t.box(x, 5, 5 - w, x + 1, 5.625, 5 - w + 0.25, B.BEAM);
+    t.box(x, 5, 6 + w - 0.25, x + 1, 5.625, 6 + w, B.BEAM);
   }
-  for (let y = 25; y <= 32; y++) t.set(70, y, 5, B.LOG);
-  t.fill(67, 27, 5, 69, 31, 5, B.PLASTER);
-  t.fill(71, 28, 5, 72, 31, 5, B.PLASTER);
-  t.npcs.push({ id: 'kira', x: 63.5, y: 26, z: 0.5, rot: -Math.PI / 2 });
+  t.box(70.375, 5, 5.375, 70.625, 13, 5.625, B.LOG);
+  t.box(67, 7.5, 5.4375 + 0.0625, 70.25, 12.5, 5.625, B.PLASTER);
+  t.box(70.75, 8, 5.5, 73, 12.5, 5.625, B.PLASTER);
+  t.npcs.push({ id: 'kira', x: 63.5, y: 6.75, z: 0.5, rot: -Math.PI / 2 });
 
   // ======================================================== HOUSES
   t.house({ x0: 24, z0: -21, x1: 32, z1: -12, h: 4, wall: B.BRICK, floor: B.PLANKS, roof: B.ROOF, ridge: 'x', door: { side: 's', at: 27, w: 2 }, windows: [{ side: 's', at: 25, w: 1 }, { side: 's', at: 30, w: 2 }, { side: 'e', at: -18, w: 2 }] });
@@ -408,19 +278,16 @@ export function buildTown(): TownData {
     oozeSpawns.push([Math.round(Math.cos(a) * r), Math.round(Math.sin(a) * r)]);
   }
 
+  t.finishCounters();
   return {
-    blocks: t.blocks,
-    props: t.props,
-    npcs: t.npcs,
     oozeSpawns,
-    lights: t.lights,
     landmarks: {
-      shopInterior: [12.5, F0, -9.5],
-      shrine: [0, F0, SZ],
-      pier: [70, 26, 0],
-      plaza: [0, F0, 6],
-      workshop: [12.5, F0, 4],
-      repairSite: [21, F0 + 1, 10.5],
+      shopInterior: [12.5, F0, -9.5] as [number, number, number],
+      shrine: [0, F0, SZ] as [number, number, number],
+      pier: [70, 7, 0] as [number, number, number],
+      plaza: [0, F0, 6] as [number, number, number],
+      tavern: [-14, F0, -9] as [number, number, number],
+      westGate: [-57, F0, 0] as [number, number, number],
     },
   };
 }

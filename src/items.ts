@@ -1,7 +1,5 @@
-import { B, BLOCKS } from './blocks';
 import { VoxelModel, C, EMISSIVE, noisy } from './voxelmodel';
 import { registerModel } from './models';
-import { tileToCanvas } from './textures';
 
 export type ItemKind = 'melee' | 'gun' | 'pick' | 'axe' | 'block' | 'food' | 'ammo' | 'misc';
 export interface ItemDef {
@@ -12,49 +10,14 @@ export interface ItemDef {
 export const ITEMS: Record<string, ItemDef> = {};
 const add = (d: ItemDef) => (ITEMS[d.id] = d);
 
-add({ id: 'sword', name: 'Voxel-Schwert', kind: 'melee', stack: 1, model: 'it_sword', desc: 'Schneller Nahkampf. Linksklick/⚔ zum Zuschlagen.' });
-add({ id: 'pistol', name: 'Steinschloss-Pistole', kind: 'gun', stack: 1, model: 'it_pistol', desc: '7 Schuss. R / ↻ zum Nachladen.' });
-add({ id: 'pickaxe', name: 'Spitzhacke', kind: 'pick', stack: 1, model: 'it_pickaxe', desc: 'Baut Stein, Erze und Ziegel schnell ab.' });
-add({ id: 'axe', name: 'Axt', kind: 'axe', stack: 1, model: 'it_axe', desc: 'Fällt Bäume und baut Holz schnell ab.', price: 25 });
-add({ id: 'ammo', name: 'Munition', kind: 'ammo', stack: 99, model: 'ammo', desc: 'Bleikugeln & Pulver für die Pistole.', price: 8, sell: 0 });
-add({ id: 'bread', name: 'Brot', kind: 'food', stack: 16, food: 25, model: 'bread', price: 5, sell: 2 });
-add({ id: 'apple', name: 'Apfel', kind: 'food', stack: 16, food: 12, model: 'apple', price: 3, sell: 1 });
-add({ id: 'cake', name: 'Kuchen', kind: 'food', stack: 8, food: 45, heal: 10, model: 'cake', price: 12, sell: 5 });
-add({ id: 'potion', name: 'Heiltrank', kind: 'food', stack: 8, heal: 50, model: 'potion', price: 20, sell: 8 });
-add({ id: 'gel', name: 'Schleimgel', kind: 'misc', stack: 64, model: 'gel', sell: 2, desc: 'Von besiegten Ooze. Händler kaufen es.' });
-add({ id: 'iron', name: 'Eisenerz', kind: 'misc', stack: 64, model: 'ore_chunk', sell: 5 });
-add({ id: 'gold', name: 'Golderz', kind: 'misc', stack: 64, model: 'ore_gold', sell: 12 });
-add({ id: 'coal', name: 'Kohle', kind: 'misc', stack: 64, model: 'ore_coal', sell: 2 });
-
-const blockItem = (id: string, block: number, price?: number, sell?: number) =>
-  add({ id, name: BLOCKS[block].name, kind: 'block', stack: 64, block, model: BLOCKS[block].model ?? 'blk_' + block, price, sell });
-blockItem('lantern', B.LANTERN, 10, 3);
-blockItem('torch', B.TORCH, 2, 0);
-blockItem('candle', B.CANDLE, 4, 1);
-blockItem('dirt', B.DIRT, undefined, 0);
-blockItem('cobble', B.COBBLE, undefined, 1);
-blockItem('log', B.LOG, undefined, 1);
-blockItem('planks', B.PLANKS, 1, 0);
-blockItem('brick', B.BRICK, 1, 0);
-blockItem('glass', B.GLASS, 2, 0);
-blockItem('sand', B.SAND, undefined, 0);
-blockItem('plaster', B.PLASTER, 1, 0);
-blockItem('roof', B.ROOF, 1, 0);
-blockItem('beam', B.BEAM, 1, 0);
-blockItem('floor', B.FLOOR, 1, 0);
-blockItem('crate', B.CRATE, 3, 1);
-blockItem('bookshelf', B.BOOKSHELF, 6, 2);
-blockItem('hay', B.HAY, 2, 0);
-blockItem('cloth', B.CLOTH, 2, 0);
-blockItem('sandstone', B.SANDSTONE, undefined, 0);
-blockItem('mossy', B.MOSSY, undefined, 1);
-blockItem('gravel', B.GRAVEL, undefined, 0);
-blockItem('dark_brick', B.DARK_BRICK, 2, 0);
-blockItem('barrel', B.BARREL, 6, 2);
-blockItem('ship', B.SHIP, 30, 10);
-blockItem('flowerpot', B.FLOWERPOT, 5, 1);
-blockItem('flower', B.FLOWER_RED, undefined, 0);
-blockItem('cactus', B.CACTUS, undefined, 0);
+add({ id: 'sword', name: 'Voxel-Schwert', kind: 'melee', stack: 1, model: 'it_sword', desc: 'Kombo mit 3 Schlägen. Rechtsklick / 🛡 hält den Block.' });
+add({ id: 'pistol', name: 'Steinschloss-Pistole', kind: 'gun', stack: 1, model: 'it_pistol', desc: '7 Schuss, R / ↻ zum Nachladen.' });
+add({ id: 'potion', name: 'Heiltrank', kind: 'food', stack: 9, heal: 45, model: 'potion', price: 15 });
+add({ id: 'ammo', name: 'Munition', kind: 'ammo', stack: 99, model: 'ammo', price: 6 });
+add({ id: 'coin', name: 'Münzen', kind: 'misc', stack: 999, model: 'coin' });
+add({ id: 'rusty_key', name: 'Rostiger Schlüssel', kind: 'misc', stack: 1, model: 'rusty_key', desc: 'Öffnet das Tor zu den Katakomben.' });
+add({ id: 'crystal_key', name: 'Kristallschlüssel', kind: 'misc', stack: 1, model: 'crystal_key', desc: 'Öffnet das Kristalltor.' });
+add({ id: 'seal', name: 'Siegel der Tiefe', kind: 'misc', stack: 1, model: 'seal', desc: 'Öffnet das Tor zur Arena des Wächters.' });
 
 // ------------------------------------------------------------ tool models (1/32 scale grid)
 registerModel('it_sword', () => {
@@ -128,44 +91,6 @@ registerModel('arm', () => {
   m.box(1, 6, 20, 6, 7, 25, noisy(C.skinDark, 0.03));
   return { m, scale: 1 / 32, pivot: [4, 4, 22] };
 });
-
-// micro-voxel version of every textured block (for held block, drops & icons)
-const tilePixelCache = new Map<string, Uint8ClampedArray>();
-function tilePixels(name: string) {
-  let px = tilePixelCache.get(name);
-  if (!px) {
-    const c = tileToCanvas(name as never, 16);
-    px = c.getContext('2d')!.getImageData(0, 0, 16, 16).data;
-    tilePixelCache.set(name, px);
-  }
-  return px;
-}
-for (const d of BLOCKS) {
-  if (!d || !d.tiles) continue;
-  registerModel('blk_' + d.id, () => {
-    const m = new VoxelModel(16, 16, 16);
-    const [top, bottom, side] = d.tiles!;
-    const pt = tilePixels(top), pb = tilePixels(bottom), ps = tilePixels(side);
-    const col = (px: Uint8ClampedArray, u: number, v: number) => {
-      const i = (v * 16 + u) * 4;
-      if (px[i + 3] < 60) return 0;
-      return (px[i] << 16) | (px[i + 1] << 8) | px[i + 2];
-    };
-    for (let y = 0; y < 16; y++)
-      for (let z = 0; z < 16; z++)
-        for (let x = 0; x < 16; x++) {
-          let c = 0;
-          if (y === 15) c = col(pt, x, z);
-          else if (y === 0) c = col(pb, x, z);
-          else if (x === 0 || x === 15) c = col(ps, z, 15 - y);
-          else if (z === 0 || z === 15) c = col(ps, x, 15 - y);
-          else c = col(ps, (x + 4) % 16, 15 - y) || 0x777777;
-          if (d.id === B.GLASS && c) c = (x === 0 || x === 15 || z === 0 || z === 15) && (y === 0 || y === 15 || x === 0 || z === 0 || x === 15 || z === 15) ? c : 0;
-          if (c) m.set(x, y, z, c);
-        }
-    return { m };
-  });
-}
 
 export function itemModelId(item: string): string {
   return ITEMS[item]?.model ?? 'crate_small';

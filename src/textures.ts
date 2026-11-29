@@ -48,9 +48,9 @@ P.brick = (x, y, s) => {
   const row = Math.floor(y / 4);
   const off = row % 2 ? 4 : 0;
   const col = Math.floor((x + off) / 8);
-  if (y % 4 === 3 || (x + off) % 8 === 7) return { c: mix(hex(0xc9bfae), hex(0xa79d8e), r(x, y, s)), g: -1 };
+  if (y % 4 === 3 || (x + off) % 8 === 7) return { c: mix(hex(0xeadfce), hex(0xd8cab4), r(x, y, s)), g: -1 };
   const id = row * 3 + col;
-  const base = [hex(0xb5604a), hex(0xc2704f), hex(0xa85543), hex(0xc97c5d), hex(0xb86a55)][Math.floor(r(id, 9, s) * 5)];
+  const base = [hex(0xd8765a), hex(0xe2876a), hex(0xcc6a50), hex(0xe89878), hex(0xd27258), hex(0xc96650)][Math.floor(r(id, 9, s) * 6)];
   return { c: shade(base, 0.9 + r(x, y, s + 1) * 0.16), g: id };
 };
 P.dark_brick = (x, y, s) => {
@@ -63,7 +63,7 @@ P.planks = (x, y, s) => {
   if (y % 4 === 3) return { c: hex(0x6e4526), g: -1 };
   if (x === seam) return { c: hex(0x7a4e2c), g: -1 };
   const id = row * 2 + (x > seam ? 1 : 0);
-  const base = mix(hex(0xc08a52), hex(0xa9733f), r(id, 4, s));
+  const base = mix(hex(0xd29a5e), hex(0xbb8248), r(id, 4, s));
   const grain = Math.sin((x + r(row, 5, s) * 10) * 1.3 + y * 0.4) * 0.05 + (r(x, y, s) - 0.5) * 0.08;
   return { c: shade(base, 1 + grain), g: id };
 };
@@ -73,7 +73,7 @@ P.beam = (x, y, s) => {
   if (x === 0 || x === 15) return { c: hex(0x3d2614), g: -1 };
   return { c: shade(base, 1 + g), g: Math.floor(x / 5) };
 };
-P.stone = mosaic([0x9a9a9e, 0x8a8a8f, 0xa8a8ab, 0x7f7f85, 0x939398], 11, 0.05);
+P.stone = mosaic([0xb4b3ae, 0xa5a49f, 0xc2c1bb, 0x9a9994, 0xaeada7], 11, 0.05);
 P.stone_old = (x, y, s) => {
   const [id, e] = voronoi(x, y, 6, s);
   const base = mix(hex(0x8e8e8e), hex(0x7a7a7d), r(id, 0, s));
@@ -81,10 +81,17 @@ P.stone_old = (x, y, s) => {
   return { c: shade(base, 0.93 + r(x, y, s) * 0.12), g: id };
 };
 P.cobble = (x, y, s) => {
-  const [id, e] = voronoi(x, y, 9, s + 7);
-  if (e < 1.0) return { c: hex(0x5c5853), g: -1 };
-  const base = [hex(0x9d9991), hex(0x8a8781), hex(0xa8a39a), hex(0x7f7c78)][Math.floor(r(id, 1, s) * 4)];
-  return { c: shade(base, 0.92 + r(x, y, s) * 0.14), g: id };
+  const row = Math.floor(y / 4);
+  const off = Math.floor(r(row, 31, s) * 6);
+  const xx = (x + off) % 16;
+  // variable stone lengths per row (4–8 cells)
+  let start = 0, k = 0;
+  while (true) { const w = 4 + Math.floor(r(row, k, s + 5) * 5); if (xx < start + w || start + w >= 16) break; start += w; k++; }
+  const edge = xx === start && k > 0;
+  if (y % 4 === 3 || edge) return { c: mix(hex(0xc2ab88), hex(0xb09676), r(x, y, s)), g: -1 };
+  const id = row * 8 + k;
+  const base = [hex(0xf2e7d3), hex(0xe9dcc4), hex(0xf6eedf), hex(0xe0cfb2), hex(0xeee0c6), hex(0xd9c6a6)][Math.floor(r(id, 9, s) * 6)];
+  return { c: shade(base, 0.95 + r(x, y, s + 2) * 0.08), g: id };
 };
 P.mossy = (x, y, s) => {
   const c = P.cobble!(x, y, s);
@@ -92,9 +99,9 @@ P.mossy = (x, y, s) => {
   return m > 0.85 && c.g >= 0 ? { c: shade(hex(0x5d7a3a), 0.9 + r(x, y, s) * 0.2), g: c.g } : c;
 };
 P.floor = (x, y, s) => {
-  if (x % 8 === 7 || y % 8 === 7) return { c: hex(0x7b7266), g: -1 };
+  if (x % 8 === 7 || y % 8 === 7) return { c: hex(0xb8a688), g: -1 };
   const id = Math.floor(x / 8) + Math.floor(y / 8) * 2;
-  const base = (Math.floor(x / 8) + Math.floor(y / 8)) % 2 ? hex(0xc2b8a5) : hex(0xa89c86);
+  const base = (Math.floor(x / 8) + Math.floor(y / 8)) % 2 ? hex(0xe4d8c2) : hex(0xd2c3a8);
   return { c: shade(base, 0.94 + r(x, y, s) * 0.1), g: id };
 };
 P.dirt_old = (x, y, s) => {
@@ -107,7 +114,7 @@ P.grass_old = (x, y, s) => {
   const base = v > 0.8 ? hex(0x64a03e) : v < 0.15 ? hex(0x467e2a) : hex(0x568f36);
   return { c: shade(base, 0.9 + r(x, y, s + 2) * 0.15), g: 0 };
 };
-P.grass_top = mosaic([0x6ea036, 0x5e9030, 0x7eae3e, 0x4f8028, 0x8cb848, 0x669a34, 0x78a83a], 3, 0.04);
+P.grass_top = mosaic([0x8cc63f, 0x7cb836, 0x9fd14a, 0x72b030, 0xaed656, 0x86c03c, 0x98cc44, 0xaccf52], 3, 0.04);
 P.tallgrass = (x, y, s) => {
   const cx = x >> 2;
   const base = [0x5f9a32, 0x72ad3a, 0x52892a, 0x86b844, 0x66a034][Math.floor(r(cx, 1, s + 21) * 5)];
@@ -119,13 +126,13 @@ P.drygrass = (x, y, s) => {
   const base = [0xb8c058, 0xa8b44c, 0xc8c868, 0x98a844][Math.floor(r(cx, 1, s + 23) * 4)];
   return { c: shade(hex(base), (y < 5 ? 1.15 : y > 11 ? 0.85 : 1) * (0.95 + r(x, y >> 1, s) * 0.1)), g: cx };
 };
-P.dirt = mosaic([0xa8703e, 0x96602f, 0xb87e48, 0x8a5a2e, 0xc48c52, 0x9c6838], 5, 0.05);
+P.dirt = mosaic([0xc8803e, 0xb86e32, 0xd8924c, 0xa9622c, 0xe0a058, 0xbe7838], 5, 0.05);
 P.sand = mosaic([0xf0dca0, 0xe6cf8e, 0xf5e4b0, 0xdcc382, 0xeedb9a], 7, 0.03);
 P.snow = mosaic([0xf6f9fc, 0xeaf1f7, 0xffffff, 0xe0eaf2], 9, 0.02);
 P.grass_side = (x, y, s) => {
   const depth = 3 + Math.floor(r(x, 0, s) * 3);
   if (y < depth) return P.grass_top!(x, y, s);
-  if (y === depth) return { c: hex(0x4b7a2a), g: -1 };
+  if (y === depth) return { c: hex(0x6c9a30), g: -1 };
   return P.dirt!(x, y, s);
 };
 P.snow_old = (x, y, s) => ({ c: shade(hex(0xf1f5fa), 0.95 + r(x, y, s) * 0.06), g: 0 });
@@ -187,6 +194,17 @@ P.glass_pane = (x, y) => {
   const streak = (x + y) % 9 === 0 || (x + y) % 9 === 1;
   return { c: streak ? hex(0xffffff, 110) : hex(0xc8e8f5, 60), g: 1 };
 };
+P.metal = (x, y, s) => {
+  const rivet = (x % 8 === 2 && y % 8 === 2);
+  return { c: rivet ? hex(0x9aa0a8) : shade(hex(0x4a4e56), 0.9 + r(x, y, s) * 0.18), g: rivet ? 1 : 0 };
+};
+P.crystalrock = (x, y, s) => {
+  const v = Math.sin(x * 0.9 + y * 0.6 + r(x >> 2, y >> 2, s) * 3);
+  if (v > 0.82) return { c: hex(0x9fe8ff), g: 2 };
+  return { c: shade(mix(hex(0x2e3a5a), hex(0x3a4a78), r(x >> 1, y >> 1, s)), 0.9 + r(x, y, s) * 0.2), g: 0 };
+};
+P.path = mosaic([0xd9be8c, 0xcdb07c, 0xe4caa0, 0xc4a670, 0xd6ba88, 0xcbb89a], 15, 0.05);
+P.bone = mosaic([0xe8e0c8, 0xd8ceb2, 0xf0e8d4], 17, 0.04);
 P.roof = (x, y, s) => {
   const row = Math.floor(y / 4);
   const off = row % 2 ? 2 : 0;
@@ -198,7 +216,7 @@ P.roof = (x, y, s) => {
 };
 P.plaster = (x, y, s) => {
   const p = r(Math.floor(x / 3), Math.floor(y / 3), s);
-  return { c: shade(mix(hex(0xeae0ca), hex(0xd9cdb3), p * 0.6), 0.96 + r(x, y, s) * 0.06), g: 0 };
+  return { c: shade(mix(hex(0xf4ead6), hex(0xe6d8bc), p * 0.6), 0.96 + r(x, y, s) * 0.06), g: 0 };
 };
 const ore = (col: number): Painter => (x, y, s) => {
   const st = P.stone!(x, y, s);

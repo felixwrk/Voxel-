@@ -162,3 +162,100 @@ export function noisy(base: number, amt = 0.08, salt = 1): ColorFn {
     return (base & EMISSIVE) | (r << 16) | (g << 8) | b;
   };
 }
+
+/**
+ * Greedy-meshed bake for large models (trees, boss …): faces with the same
+ * colour and AO pattern are merged into larger quads.
+ */
+export function buildGreedy(m: VoxelModel, scale: number, pivot?: [number, number, number]): THREE.BufferGeometry {
+  const pos: number[] = [], nor: number[] = [], col: number[] = [], emi: number[] = [], ind: number[] = [];
+  const px = pivot ? pivot[0] : m.sx / 2, py = pivot ? pivot[1] : 0, pz = pivot ? pivot[2] : m.sz / 2;
+  const dims = [m.sx, m.sy, m.sz];
+  const solid = (x: number, y: number, z: number) => m.get(x, y, z) !== 0;
+  const tmp = new THREE.Color();
+  const p = [0, 0, 0];
+  for (let a = 0; a < 3; a++) {
+    const u = (a + 1) % 3, v = (a + 2) % 3;
+    const mask = new Float64Array(dims[u] * dims[v]);
+    for (const s of [1, -1]) {
+      for (let i = 0; i < dims[a]; i++) {
+        mask.fill(0);
+        for (let vv = 0; vv < dims[v]; vv++)
+          for (let uu = 0; uu < dims[u]; uu++) {
+            p[a] = i; p[u] = uu; p[v] = vv;
+            const c = m.get(p[0], p[1], p[2]);
+            if (!c) continue;
+            p[a] = i + s;
+            if (solid(p[0], p[1], p[2])) continue;
+            // AO of the 4 corners in the air layer
+            const q = [p[0], p[1], p[2]];
+            const occ = (du: number, dv: number) => { const r = [...q]; r[u] += du; r[v] += dv; return solid(r[0], r[1], r[2]) ? 1 : 0; };
+            const ao = (s1: number, s2: number, cc: number) => (s1 && s2 ? 0 : 3 - (s1 + s2 + cc));
+            const A = ao(occ(-1, 0), occ(0, -1), occ(-1, -1)), Bq = ao(occ(1, 0), occ(0, -1), occ(1, -1));
+            const Cq = ao(occ(1, 0), occ(0, 1), occ(1, 1)), D = ao(occ(-1, 0), occ(0, 1), occ(-1, 1));
+            mask[uu + vv * dims[u]] = (c & 0x1ffffff) * 256 + (A | (Bq << 2) | (Cq << 4) | (D << 6)) + 1;
+          }
+        for (let vv = 0; vv < dims[v]; vv++)
+          for (let uu = 0; uu < dims[u]; ) {
+            const k = mask[uu + vv * dims[u]];
+            if (!k) { uu++; continue; }
+            let w = 1;
+            while (uu + w < dims[u] && mask[uu + w + vv * dims[u]] === k) w++;
+            let h = 1;
+            outer: while (vv + h < dims[v]) {
+              for (let t = 0; t < w; t++) if (mask[uu + t + (vv + h) * dims[u]] !== k) break outer;
+              h++;
+            }
+            for (let hh = 0; hh < h; hh++) for (let t = 0; t < w; t++) mask[uu + t + (vv + hh) * dims[u]] = 0;
+            const kk = k - 1;
+            const c = Math.floor(kk / 256), aoBits = kk % 256;
+            const aos = [aoBits & 3, (aoBits >> 2) & 3, (aoBits >> 4) & 3, (aoBits >> 6) & 3];
+            const em = (c & EMISSIVE) !== 0 ? 1 : 0;
+            tmp.setHex(c & 0xffffff).convertSRGBToLinear();
+            const plane = i + (s > 0 ? 1 : 0);
+            const cu = [uu, uu + w, uu + w, uu], cv = [vv, vv, vv + h, vv + h];
+            const order = s > 0 ? [0, 1, 2, 3] : [0, 3, 2, 1];
+            const base = pos.length / 3;
+            for (const ci of order) {
+              p[a] = plane; p[u] = cu[ci]; p[v] = cv[ci];
+              pos.push((p[0] - px) * scale, (p[1] - py) * scale, (p[2] - pz) * scale);
+              nor.push(a === 0 ? s : 0, a === 1 ? s : 0, a === 2 ? s : 0);
+              const f = em ? 1 : 0.55 + aos[ci] * 0.15;
+              col.push(tmp.r * f, tmp.g * f, tmp.b * f);
+              emi.push(em);
+            }
+            const o = order.map((ci) => aos[ci]);
+            if (o[0] + o[2] < o[1] + o[3]) ind.push(base + 1, base + 2, base + 3, base + 1, base + 3, base);
+            else ind.push(base, base + 1, base + 2, base, base + 2, base + 3);
+            uu += w;
+          }
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('emissive', new THREE.Float32BufferAttribute(emi, 1));
+  g.setIndex(ind);
+  g.computeBoundingSphere();
+  g.computeBoundingBox();
+  return g;
+}
+
+/** coarse copy for distant LODs: a cell is filled if enough of its children are */
+export function downsample(m: VoxelModel, f: number): VoxelModel {
+  const o = new VoxelModel(Math.ceil(m.sx / f), Math.ceil(m.sy / f), Math.ceil(m.sz / f));
+  const need = Math.max(1, Math.floor((f * f * f) / 4));
+  for (let y = 0; y < o.sy; y++)
+    for (let z = 0; z < o.sz; z++)
+      for (let x = 0; x < o.sx; x++) {
+        let n = 0, c = 0;
+        for (let k = 0; k < f * f * f; k++) {
+          const v = m.get(x * f + (k % f), y * f + Math.floor(k / (f * f)), z * f + (Math.floor(k / f) % f));
+          if (v) { n++; if (!c) c = v; }
+        }
+        if (n >= need) o.set(x, y, z, c);
+      }
+  return o;
+}

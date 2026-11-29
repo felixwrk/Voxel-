@@ -13,6 +13,7 @@ export interface Settings {
   volume: number;
   showFps: boolean;
   autoStep: boolean;
+  autoQuality: boolean;
 }
 
 const KEY = 'mvrpg-settings-v1';
@@ -23,7 +24,7 @@ export function defaultSettings(): Settings {
     renderDistance: isMobile ? 3 : 6,
     texRes: isMobile ? 32 : 64,
     texPack: 'hd',
-    quality: isMobile ? 1 : 2,
+    quality: 2,
     godRays: isMobile ? 1 : 2,
     lanternQuality: 1,
     weatherMode: 'auto',
@@ -32,8 +33,9 @@ export function defaultSettings(): Settings {
     touchSensitivity: 1,
     headBob: true,
     volume: 0.6,
-    showFps: true,
+    showFps: !isMobile,
     autoStep: true,
+    autoQuality: true,
   };
 }
 

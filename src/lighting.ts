@@ -224,3 +224,131 @@ export function makeModelMaterial(instanced: boolean, opts: { emissiveBoost?: nu
       }`,
   });
 }
+
+// ===========================================================================
+// v3 materials: MeshLambertMaterial + onBeforeCompile
+//  * real sun/moon shadow map (one DirectionalLight)
+//  * baked voxel AO + sky visibility + warm lantern light (vertex attributes)
+//  * texture array with world-space UVs + per-mini-voxel micro noise
+//  * subtle rim light (fresnel) and warm/cold contrast
+// ===========================================================================
+export const V3 = {
+  uLamp: { value: new THREE.Color(1.0, 0.58, 0.26) },
+  uCold: { value: new THREE.Color(0.55, 0.75, 1.15) },
+  uRed: { value: new THREE.Color(1.2, 0.35, 0.18) },
+  uTime: LU.uTime,
+  uFlick: LU.uFlicker,
+  uRim: { value: new THREE.Color(0.35, 0.38, 0.45) },
+  uUnder: { value: 0 }, // 1 inside dungeons: no sky light
+  uSkyTint: { value: new THREE.Color(1, 1, 1) },
+};
+
+const MICRO = /* glsl */ `
+float h3(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.yzx + 33.33); return fract((p.x + p.y) * p.z); }
+`;
+
+export function makeVoxelMaterial(tex: THREE.DataArrayTexture, mode: 'opaque' | 'glass'): THREE.MeshLambertMaterial {
+  const m = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: mode === 'glass', depthWrite: mode !== 'glass', side: THREE.FrontSide });
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uTexArr = { value: tex };
+    Object.assign(sh.uniforms, V3);
+    (m.userData as { shader?: unknown }).shader = sh;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', `#include <common>
+        attribute float layer;
+        attribute vec4 light;
+        varying vec3 vW;
+        varying vec3 vNw;
+        flat varying float vLayer;
+        varying vec4 vLight;
+        uniform float uTime;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vLayer = layer; vLight = light;
+        vec4 wq = modelMatrix * vec4(transformed, 1.0);
+        vW = wq.xyz; vNw = normal;`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+        precision highp sampler2DArray;
+        uniform sampler2DArray uTexArr;
+        uniform vec3 uLamp; uniform vec3 uCold; uniform float uTime; uniform float uFlick; uniform float uUnder;
+        varying vec3 vW; varying vec3 vNw; flat varying float vLayer; varying vec4 vLight;
+        ${MICRO}`)
+      .replace('#include <map_fragment>', `
+        vec3 an = abs(vNw);
+        vec2 uv = an.x > 0.5 ? vec2(vW.z * sign(vNw.x), -vW.y) : an.y > 0.5 ? vec2(vW.x, vW.z) : vec2(-vW.x * sign(vNw.z), -vW.y);
+        vec4 texel = textureGrad(uTexArr, vec3(fract(uv), vLayer), dFdx(uv), dFdy(uv));
+        ${mode === 'opaque' ? 'if (texel.a < 0.5) discard;' : 'if (texel.a < 0.03) discard;'}
+        // micro detail: every 0.125 m mini-voxel gets its own subtle shade
+        vec3 cell = floor(vW * 8.0 - vNw * 0.01);
+        float micro = 0.93 + 0.14 * h3(cell);
+        diffuseColor.rgb *= texel.rgb * micro;
+        ${mode === 'glass' ? 'diffuseColor.a *= texel.a;' : ''}`)
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        float ao = 0.45 + 0.55 * vLight.x;
+        float skyV = vLight.y * (1.0 - uUnder);
+        reflectedLight.indirectDiffuse *= ao * (0.12 + 0.88 * skyV);
+        reflectedLight.directDiffuse *= (1.0 - uUnder) * (0.55 + 0.45 * ao);
+        float bl = vLight.z * 1.2;
+        float fl = 1.0 + uFlick * 0.12 * sin(uTime * 9.0 + vW.x * 2.3 + vW.z * 1.7) * sin(uTime * 5.7 + vW.y * 3.1);
+        reflectedLight.indirectDiffuse += diffuseColor.rgb * uLamp * bl * bl * fl * (0.6 + 0.4 * ao) * 1.15;
+        reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.012, 0.014, 0.02);
+        // crystal rock glows faintly
+        if (vLayer == ${TILE.crystalrock}.0) reflectedLight.indirectDiffuse += texel.rgb * smoothstep(0.75, 0.95, texel.b) * uCold * 0.9;`);
+  };
+  m.customProgramCacheKey = () => 'vox-' + mode;
+  return m;
+}
+
+/** props / characters: vertex colours + emissive channel + baked light + rim light */
+export function makePropMaterial(instanced: boolean, skinned = false): THREE.MeshLambertMaterial {
+  const m = new THREE.MeshLambertMaterial({ vertexColors: true });
+  m.userData.local = { value: new THREE.Vector2(1, 0) };
+  m.userData.hit = { value: 0 };
+  m.userData.hitColor = { value: new THREE.Color(1.6, 0.35, 0.3) };
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, V3);
+    sh.uniforms.uLocal = m.userData.local;
+    sh.uniforms.uHit = m.userData.hit;
+    sh.uniforms.uHitColor = m.userData.hitColor;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', `#include <common>
+        attribute float emissive;
+        ${instanced ? 'attribute vec2 iLight;' : ''}
+        uniform vec2 uLocal;
+        varying float vEm; varying vec2 vL; varying vec3 vWp; varying vec3 vNn;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vEm = emissive; vL = ${instanced ? 'iLight' : 'uLocal'};`)
+      .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
+        vec4 wpp = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+        wpp = instanceMatrix * wpp;
+        #endif
+        wpp = modelMatrix * wpp; vWp = wpp.xyz;
+        vec3 nn0 = objectNormal;
+        #ifdef USE_INSTANCING
+        nn0 = mat3(instanceMatrix) * nn0;
+        #endif
+        vNn = normalize(mat3(modelMatrix) * nn0);`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform vec3 uLamp; uniform vec3 uRim; uniform float uTime; uniform float uFlick; uniform float uUnder; uniform float uHit; uniform vec3 uHitColor;
+        varying float vEm; varying vec2 vL; varying vec3 vWp; varying vec3 vNn;`)
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        float skyV = vL.x * (1.0 - uUnder);
+        reflectedLight.indirectDiffuse *= 0.16 + 0.84 * skyV;
+        reflectedLight.directDiffuse *= 1.0 - uUnder;
+        float bl = vL.y * 1.1;
+        float fl = 1.0 + uFlick * 0.12 * sin(uTime * 9.0 + vWp.x * 2.3) * sin(uTime * 5.7 + vWp.z);
+        reflectedLight.indirectDiffuse += diffuseColor.rgb * uLamp * bl * bl * fl * 1.3 + diffuseColor.rgb * vec3(0.015, 0.017, 0.022);
+        // rim / fresnel light
+        vec3 V = normalize(cameraPosition - vWp);
+        float rim = pow(1.0 - max(dot(normalize(vNn), V), 0.0), 3.0);
+        reflectedLight.indirectDiffuse += rim * (uRim * (0.25 + 0.75 * skyV) + uLamp * bl * 0.6) * (0.08 + diffuseColor.rgb) * 0.9;`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        totalEmissiveRadiance += diffuseColor.rgb * vEm * 2.2 * (1.0 + uFlick * 0.15 * sin(uTime * 11.0 + vWp.x * 5.0));`)
+      .replace('#include <opaque_fragment>', `outgoingLight = mix(outgoingLight, uHitColor, uHit);
+        #include <opaque_fragment>`);
+  };
+  m.customProgramCacheKey = () => 'prop-' + instanced + skinned;
+  return m;
+}

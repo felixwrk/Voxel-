@@ -1,24 +1,23 @@
 // ===========================================================================
 // Free serverless multiplayer: WebRTC peer-to-peer via PeerJS using the free
 // public PeerJS cloud signalling server. The host's browser is the "server"
-// (star topology): it owns the world state, relays player states, block edits
+// (star topology): it owns the world state, relays player states, boss state
 // and chat. A BroadcastChannel transport (?net=local) allows testing several
 // tabs on one device without internet.
 // ===========================================================================
-import type { EditOp } from './world';
 
 export interface PlayerState {
   id: string; name: string; x: number; y: number; z: number; yaw: number; pitch: number;
   item: string; speed: number; act: number; hp: number; color: number;
 }
 export interface Welcome {
-  t: 'welcome'; you: string; seed: string; mods: unknown; time: number; weather: string; players: { id: string; name: string }[];
+  t: 'welcome'; you: string; time: number; weather: string; players: { id: string; name: string }[];
 }
 export type Msg =
   | { t: 'hello'; name: string; color: number }
   | Welcome
   | { t: 'state'; s: PlayerState }
-  | { t: 'edit'; op: EditOp; from: string }
+  | { t: 'boss'; hp: number; state: string }
   | { t: 'chat'; from: string; name: string; text: string }
   | { t: 'join'; id: string; name: string }
   | { t: 'leave'; id: string }
@@ -117,7 +116,7 @@ export class Net {
       return;
     }
     if (m.t === 'state') { m.s.id = from; this.broadcast(m, from); }
-    if (m.t === 'edit') { m.from = from; this.broadcast(m, from); }
+    if (m.t === 'boss') this.broadcast(m, from);
     if (m.t === 'chat') { m.from = from; this.broadcast(m, from); }
     this.onMessage?.(m, from);
   }

@@ -18,45 +18,49 @@
       <div id="status">
         <div id="selfFrame"><canvas id="selfCam" width="160" height="160"></canvas><div id="selfName"></div></div>
         <div id="statusBars">
-          <div class="bar hp"><div class="fill" id="hpFill"></div><span id="hpText">HP 100</span></div>
-          <div class="bar food"><div class="fill" id="foodFill"></div><span id="foodText">Food 94</span></div>
-          <div id="coins">⛁ 0</div>
+          <div class="bar hp"><div class="fill" id="hpFill"></div><span id="hpText">100 / 100</span></div>
+          <div class="bar st"><div class="fill" id="stFill"></div></div>
+          <div id="objective"><div class="ol">Hauptquest</div><div id="objTitle"></div><div id="objHint"></div></div>
         </div>
       </div>
-      <div id="tracker">
-        <div id="trackTitle"></div>
-        <div id="trackProg"></div>
-      </div>
+      <div id="bossBar" class="hidden"><div class="bn">Der Wächter der Tiefe</div><div class="bb"><div id="bossFill"></div><div id="bossLag"></div></div></div>
       <div id="mapWrap">
-        <canvas id="minimap" width="150" height="150"></canvas>
-        <div id="compass"></div>
+        <canvas id="minimap" width="180" height="180"></canvas>
+        <div id="mapArea"></div>
       </div>
-      <div id="mapInfo"><div id="clock"></div><div id="modeInfo"></div><div id="netInfo"></div></div>
+      <div id="mapInfo"><div id="clock"></div><div id="netInfo"></div></div>
       <div id="crosshair"><i></i><i></i><i></i><i></i></div>
-      <div id="mineBar"><div></div></div>
+      <div id="hitmark"></div>
       <div id="prompt"></div>
+      <div id="marker"><span>◆</span><b id="markerD"></b></div>
       <div id="toasts"></div>
       <div id="floats"></div>
+      <div id="areaTitle"></div>
+      <div id="banner"></div>
       <div id="chat"><div id="chatLog"></div><div id="chatRow" class="hidden"><input id="chatInput" maxlength="160" placeholder="Nachricht … (Enter senden)" autocomplete="off"><button id="chatSend">➤</button></div></div>
       <div id="hotbarWrap">
         <div id="itemLabel"></div>
         <div id="hotbar"></div>
+        <div id="coins">⛁ 0</div>
       </div>
       <div id="fps"></div>
       <div id="underwater"></div>
+      <div id="death" class="hidden"><div>Du wurdest besiegt …</div><small>Du erwachst am letzten Kontrollpunkt</small></div>
+      <div id="fade"></div>
     </div>
 
     <!-- ================= TOUCH ================= -->
     <div id="touch" class="hidden">
       <div id="lookZone"></div>
       <div id="stick"><div id="stickKnob"></div></div>
-      <button id="tJump" class="tb big" aria-label="Springen">⤒</button>
-      <button id="tAttack" class="tb main" aria-label="Angreifen / Abbauen">⚔</button>
-      <button id="tUse" class="tb" aria-label="Platzieren / Benutzen / Nachladen">▣</button>
+      <button id="tAttack" class="tb main" aria-label="Angreifen / Schießen">⚔</button>
+      <button id="tJump" class="tb" aria-label="Springen">⤒</button>
+      <button id="tDodge" class="tb" aria-label="Ausweichen">⤳</button>
+      <button id="tBlock" class="tb" aria-label="Blocken">🛡</button>
+      <button id="tPotion" class="tb small2" aria-label="Heiltrank">🧪</button>
+      <button id="tReload" class="tb small2" aria-label="Nachladen">↻</button>
       <button id="tTalk" class="tb talk hidden" aria-label="Interagieren">💬</button>
-      <button id="tBuild" class="tb small mode" aria-label="Bau-Modus">▦</button>
       <div id="ttop">
-        <button id="tInv" class="tb small" aria-label="Inventar">🎒</button>
         <button id="tQuest" class="tb small" aria-label="Quests">📜</button>
         <button id="tChat" class="tb small" aria-label="Chat">✉</button>
         <button id="tPause" class="tb small" aria-label="Pause">II</button>
@@ -84,10 +88,10 @@
       <div id="menuInner">
         <div id="logo">
           <div class="l1">BRISENHAFEN</div>
-          <div class="l2">Ein Mikro-Voxel Action-RPG</div>
+          <div class="l2">Der Wächter der Tiefe – ein Mikro-Voxel Action-RPG</div>
         </div>
         <div id="menuBtns"></div>
-        <div id="menuFoot">WASD · Maus · E sprechen · Touch auf dem Handy</div>
+        <div id="menuFoot">Der Wächter der Tiefe · WASD · Maus · E sprechen · Touch auf dem Handy</div>
       </div>
     </div>
 

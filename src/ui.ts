@@ -3,16 +3,19 @@ import type { Game } from './game';
 import { ITEMS, itemModelId } from './items';
 import { getModelGeometry } from './models';
 import { makeModelMaterial } from './lighting';
-import { BLOCKS, B } from './blocks';
-import { QUESTS, QUEST_BY_ID, QuestDef } from './quests';
-import { Npc, NPC_INFO } from './entities';
+import { Npc } from './entities';
 import { buildHumanoid, NPC_SPECS, Humanoid, CH_SCALE, playerSpec, PLAYER_COLORS } from './characters';
 import { setHeldItem, animateHumanoid } from './avatars';
 import { sfx } from './audio';
 import { IS_MOBILE, Settings } from './settings';
-import { WEATHER_NAMES, Weather } from './sky';
-import { SEA } from './worldgen';
-import { RUINS } from './worldgen';
+import { WEATHER_NAMES } from './sky';
+import { STEPS } from './story';
+import { SLOTS } from './game';
+import { WX0, WZ0 } from './worlddef';
+
+const _p = new THREE.Vector3(), _q = new THREE.Vector3();
+const _l: [number, number] = [0, 0];
+const SLOT_ICON: Record<string, string> = { sword: 'sword', pistol: 'pistol', potion: 'potion' };
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -46,10 +49,12 @@ export class UI {
   private floats: { el: HTMLDivElement; pos: THREE.Vector3; t: number }[] = [];
   private labelT = 0;
   private lastSel = -1;
-  private invPick = -1;
-  private mapImg: ImageData;
-  private mapCanvas = document.createElement('canvas');
   menuVisible = false;
+  private bigMap = false;
+  private bossLag = 1;
+  private areaT = 0;
+  private bannerT = 0;
+  private lastObj = '';
 
   constructor(private game: Game) {
     // one small offscreen WebGL renderer draws item icons, the dialog portrait and the live self-portrait
@@ -64,10 +69,7 @@ export class UI {
     });
     this.iconMat.uniforms.uGamma.value = 1;
     this.iconMat.uniforms.uLocalLight.value.set(1.0, 0.25);
-    this.mapCanvas.width = this.mapCanvas.height = 75;
-    this.mapImg = new ImageData(75, 75);
     $('winClose').onclick = () => this.closeWindow();
-    this.buildCompass();
     if (IS_MOBILE) this.setupTouch();
   }
 
@@ -128,212 +130,219 @@ export class UI {
     this.floats.push({ el, pos: pos.clone(), t: 0 });
   }
 
-  private buildCompass() {
-    const c = $('compass');
-    for (const k of ['N', 'E', 'S', 'W']) {
-      const b = document.createElement('b');
-      b.textContent = k;
-      b.dataset.k = k;
-      if (k === 'N') b.className = 'n';
-      c.appendChild(b);
-    }
-  }
-
   private renderHotbar() {
     const g = this.game;
     const hb = $('hotbar');
     hb.innerHTML = '';
-    for (let i = 0; i < 9; i++) {
-      const s = g.inv.slots[i];
+    for (let i = 0; i < 3; i++) {
+      const id = SLOTS[i];
+      const has = id === 'sword' || (id === 'pistol' && g.bag.pistol) || (id === 'potion' && g.bag.potions > 0);
       const d = document.createElement('div');
-      d.className = 'slot' + (i === g.inv.selected ? ' sel' : '');
+      d.className = 'slot' + (i === g.slot ? ' sel' : '') + (has ? '' : ' off');
       d.innerHTML = `<span class="k">${i + 1}</span>`;
-      if (s) {
-        d.innerHTML += `<img src="${this.icon(s.item)}">`;
-        if (s.n > 1) d.innerHTML += `<span class="n">${s.n}</span>`;
-        if (g.inv.minis[s.item]) d.innerHTML += `<span class="mn">+${g.inv.minis[s.item]}◆</span>`;
-        if (ITEMS[s.item].kind === 'gun') d.innerHTML += `<span class="ammo">${g.inv.pistolMag}/7</span>`;
-      }
-      d.onpointerdown = (e) => { e.stopPropagation(); g.selectSlot(i); };
+      if (has || id === 'potion') d.innerHTML += `<img src="${this.icon(SLOT_ICON[id])}">`;
+      if (id === 'potion') d.innerHTML += `<span class="n">${g.bag.potions}</span>`;
+      if (id === 'pistol' && has) d.innerHTML += `<span class="ammo ${g.reloading ? 'rl' : ''}">${g.reloading ? '↻' : g.bag.mag + '/7'} · ${g.bag.ammo}</span>`;
+      d.onpointerdown = (e) => { e.stopPropagation(); if (id === 'potion' && g.slot === 2) g.drinkPotion(); else g.selectSlot(i); };
       hb.appendChild(d);
     }
+    $('coins').textContent = `⛁ ${g.bag.coins}${g.bag.keys.length ? '   🗝 ' + g.bag.keys.map((k) => ITEMS[k].name).join(', ') : ''}`;
     this.hotbarDirty = false;
   }
 
   updateHud(dt: number) {
     const g = this.game;
     const p = g.player;
-    if (this.hotbarDirty) this.renderHotbar();
-    if (g.inv.selected !== this.lastSel) {
-      this.lastSel = g.inv.selected;
-      const s = g.inv.current;
-      $('itemLabel').textContent = s ? ITEMS[s.item].name : '';
+    if (this.hotbarDirty || (g.reloading && Math.random() < 0.1)) this.renderHotbar();
+    if (g.slot !== this.lastSel) {
+      this.lastSel = g.slot;
+      const it = g.slotItem();
+      $('itemLabel').textContent = it ? ITEMS[it].name : '';
       $('itemLabel').style.opacity = '1';
       this.labelT = 2.5;
+      this.markHotbar();
     }
     this.labelT -= dt;
     if (this.labelT < 0) $('itemLabel').style.opacity = '0';
     $('hpFill').style.transform = `scaleX(${p.hp / p.maxHp})`;
-    $('hpText').textContent = `HP ${Math.ceil(p.hp)}`;
-    $('foodFill').style.transform = `scaleX(${p.food / 100})`;
-    $('foodText').textContent = `Food ${Math.ceil(p.food)}`;
-    $('coins').textContent = `⛁ ${g.inv.coins} Münzen`;
-    $('modeInfo').textContent = g.buildMode === 'mini' ? '🔹 Bauen: Mini-Voxel [B]' : '🔷 Bauen: Ganzer Block [B]';
-    $('tBuild').classList.toggle('mini', g.buildMode === 'mini');
-    $('tBuild').textContent = g.buildMode === 'mini' ? '◆' : '▦';
+    $('hpText').textContent = `${Math.ceil(p.hp)} / ${p.maxHp}`;
+    $('stFill').style.transform = `scaleX(${p.stamina / 100})`;
+    // quest goal
+    const st = STEPS[g.step];
+    const key = st.id;
+    if (key !== this.lastObj) { this.lastObj = key; $('objTitle').textContent = st.title; $('objHint').textContent = st.hint; }
     this.renderSelf(dt);
     $('netInfo').textContent = g.net.online ? `👥 ${g.net.count} online · Raum ${g.net.code}` : '';
-    $('fps').textContent = g.settings.showFps ? `CPU FT: ${g.frameMs.toFixed(1)}  ·  ${Math.round(g.fps)} FPS` : '';
-    // tracker
-    const tid = g.quests.tracked;
-    if (tid && g.quests.state[tid]) {
-      const q = QUEST_BY_ID[tid];
-      $('trackTitle').textContent = `${NPC_INFO[q.giver].name}: ${q.title}`;
-      $('trackProg').textContent = g.quests.trackerText(tid, (it) => g.inv.count(it));
-    } else {
-      $('trackTitle').textContent = '';
-      $('trackProg').textContent = 'Keine aktive Quest – sprich mit Leuten mit „!“';
-    }
-    const biome = g.world.gen.biomeAt(Math.floor(p.pos.x), Math.floor(p.pos.z));
-    $('clock').textContent = `${g.sky.clock()} · ${WEATHER_NAMES[g.sky.weather]}\n${({ plains: 'Grasland', forest: 'Wald', desert: 'Wüste', snow: 'Schneegebirge', mountain: 'Gebirge', beach: 'Küste', ocean: 'Meer', town: 'Brisenhafen' } as Record<string, string>)[biome]}`;
+    $('fps').textContent = g.settings.showFps ? `${Math.round(g.fps)} FPS · ${g.frameMs.toFixed(1)} ms CPU\n${g.drawCalls} Draw Calls · ${(g.triangles / 1000).toFixed(0)}k Dreiecke · Q${g.quality}` : '';
+    $('clock').textContent = `${g.sky.clock()} · ${g.area?.under ? 'Unterirdisch' : WEATHER_NAMES[g.sky.weather]}`;
+    $('mapArea').textContent = g.area?.name ?? '';
     $('underwater').style.display = p.headInWater ? 'block' : 'none';
-
-    // compass letters
-    const R = 66;
-    for (const b of Array.from($('compass').children) as HTMLElement[]) {
-      const ang = { N: Math.PI, E: Math.PI / 2, S: 0, W: -Math.PI / 2 }[b.dataset.k as 'N'] ?? 0;
-      // direction vector of compass point in world: N = -z, E = +x
-      const wx = Math.sin(ang), wz = Math.cos(ang);
-      const [sx, sy] = this.mapRot(wx, wz);
-      b.style.left = `${75 + sx * R}px`;
-      b.style.top = `${75 + sy * R}px`;
-    }
     this.mapT -= dt;
-    if (this.mapT <= 0) { this.mapT = 0.15; this.drawMinimap(); }
-
+    if (this.mapT <= 0) { this.mapT = 0.1; this.drawMinimap(); }
+    this.updateMarker();
+    // boss bar
+    const b = g.entities.boss;
+    if (b && !$('bossBar').classList.contains('hidden')) {
+      const f = b.hp / b.maxHp;
+      this.bossLag += (f - this.bossLag) * Math.min(1, dt * 2.5);
+      if (this.bossLag < f) this.bossLag = f;
+      $('bossFill').style.transform = `scaleX(${f})`;
+      $('bossLag').style.transform = `scaleX(${this.bossLag})`;
+      $('bossBar').classList.toggle('p2', b.phase2);
+      $('bossBar').classList.toggle('ex', b.state === 'exhausted');
+    }
+    this.areaT -= dt;
+    if (this.areaT < 0 && $('areaTitle').classList.contains('on')) $('areaTitle').classList.remove('on');
+    this.bannerT -= dt;
+    if (this.bannerT < 0 && $('banner').classList.contains('on')) $('banner').classList.remove('on');
     // floats
     const cam = g.camera;
     for (const f of this.floats) {
       f.t += dt;
       f.pos.y += dt * 0.8;
-      const v = f.pos.clone().project(cam);
+      const v = _p.copy(f.pos).project(cam);
       f.el.style.left = `${(v.x * 0.5 + 0.5) * innerWidth}px`;
       f.el.style.top = `${(-v.y * 0.5 + 0.5) * innerHeight}px`;
       f.el.style.opacity = String(Math.max(0, 1 - f.t / 0.9));
       f.el.style.display = v.z > 1 ? 'none' : 'block';
       if (f.t > 0.9) f.el.remove();
     }
-    this.floats = this.floats.filter((f) => f.t <= 0.9);
-
+    if (this.floats.some((f) => f.t > 0.9)) this.floats = this.floats.filter((f) => f.t <= 0.9);
     if (this.dialogNpc) this.updateDialog(dt);
   }
 
-  /** world direction → minimap screen offset (rotated so view direction is up) */
-  private mapRot(wx: number, wz: number): [number, number] {
-    const yaw = this.game.player.yaw;
-    // forward = (-sin yaw, -cos yaw) should map to (0,-1)
-    const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
-    const rx = Math.cos(yaw), rz = -Math.sin(yaw);
-    return [wx * rx + wz * rz, -(wx * fx + wz * fz)];
+  /** on-screen quest marker (diamond + distance) */
+  private updateMarker() {
+    const g = this.game;
+    const el = $('marker');
+    const t = g.questTarget(_q);
+    if (!t || this.dialogNpc) { el.style.display = 'none'; return; }
+    const d = t.distanceTo(g.player.pos);
+    if (d < 4) { el.style.display = 'none'; return; }
+    _p.copy(t); _p.y += 2.4;
+    _p.project(g.camera);
+    if (_p.z > 1 || Math.abs(_p.x) > 1.1 || Math.abs(_p.y) > 1.1) { el.style.display = 'none'; return; }
+    el.style.display = 'block';
+    el.style.left = `${(_p.x * 0.5 + 0.5) * innerWidth}px`;
+    el.style.top = `${(-_p.y * 0.5 + 0.5) * innerHeight}px`;
+    $('markerD').textContent = `${Math.round(d)} m`;
+  }
+
+  toggleBigMap() {
+    this.bigMap = !this.bigMap;
+    $('mapWrap').classList.toggle('big', this.bigMap);
+    const c = $<HTMLCanvasElement>('minimap');
+    c.width = c.height = this.bigMap ? 640 : 180;
+    this.mapT = 0;
   }
 
   private drawMinimap() {
     const g = this.game;
     const w = g.world;
     const p = g.player.pos;
-    const img = this.mapImg;
-    const d = img.data;
-    const yaw = g.player.yaw;
-    const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
-    const rx = Math.cos(yaw), rz = -Math.sin(yaw);
-    const indoor = w.skyCell(Math.floor(p.x), Math.floor(p.y + 1), Math.floor(p.z)) === 0;
-    for (let j = 0; j < 75; j++)
-      for (let i = 0; i < 75; i++) {
-        const sx = (i - 37) * 0.75, sy = (j - 37) * 0.75;
-        const wx = Math.floor(p.x + rx * sx - fx * sy), wz = Math.floor(p.z + rz * sx - fz * sy);
-        const sf = w.surfaceAt(wx + 0.5, wz + 0.5);
-        const k = (j * 75 + i) * 4;
-        if (!sf) { d[k] = d[k + 1] = d[k + 2] = 20; d[k + 3] = 200; continue; }
-        let top = Math.floor(sf.y - 0.01);
-        let id = sf.id;
-        if (indoor && top > p.y + 1) {
-          // floor plan when inside buildings
-          let y = Math.floor(p.y + 1);
-          while (y > 0 && !w.isSolid(wx + 0.5, y + 0.1, wz + 0.5)) y--;
-          top = w.isSolid(wx + 0.5, Math.floor(p.y + 1) + 0.5, wz + 0.5) ? Math.floor(p.y + 1) : y;
-          id = w.getBlock(wx, top, wz);
-        }
-        let col = BLOCKS[id]?.map ?? 0;
-        if (top < SEA && w.getBlock(wx, SEA, wz) === B.WATER) col = 0x3b77c9;
-        const sh = 0.8 + Math.max(-0.3, Math.min(0.35, (top - p.y) * 0.03));
-        d[k] = ((col >> 16) & 255) * sh;
-        d[k + 1] = ((col >> 8) & 255) * sh;
-        d[k + 2] = (col & 255) * sh;
-        d[k + 3] = 255;
-      }
-    const mc = this.mapCanvas.getContext('2d')!;
-    mc.putImageData(img, 0, 0);
     const cv = $<HTMLCanvasElement>('minimap');
+    const S = cv.width, C = S / 2;
     const ctx = cv.getContext('2d')!;
-    ctx.clearRect(0, 0, 150, 150);
+    const scale = this.bigMap ? 2.2 : 2.6; // px per metre
+    const yaw = g.player.yaw;
+    const under = !!g.area?.under;
+    ctx.clearRect(0, 0, S, S);
     ctx.save();
     ctx.beginPath();
-    ctx.arc(75, 75, 74, 0, Math.PI * 2);
+    if (this.bigMap) ctx.rect(0, 0, S, S); else ctx.arc(C, C, C - 1, 0, Math.PI * 2);
     ctx.clip();
+    ctx.fillStyle = under ? '#0c0b10' : '#1a1612';
+    ctx.fillRect(0, 0, S, S);
+    ctx.translate(C, C);
+    ctx.rotate(yaw);           // view direction points up
+    ctx.scale(scale, scale);
+    ctx.translate(-p.x, -p.z);
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(this.mapCanvas, 0, 0, 150, 150);
-    const dot = (wx: number, wz: number, color: string, r: number, clampEdge = false) => {
-      let [sx, sy] = this.mapRot(wx - p.x, wz - p.z);
-      sx *= 2 / 0.75; sy *= 2 / 0.75;
-      const len = Math.hypot(sx, sy);
-      if (len > 68) { if (!clampEdge) return; sx = (sx / len) * 66; sy = (sy / len) * 66; }
-      ctx.fillStyle = color;
-      ctx.strokeStyle = '#000';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(75 + sx, 75 + sy, r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-    };
-    for (const n of g.entities.npcs) dot(n.pos.x, n.pos.z, '#ffd23a', 3.5);
-    for (const a of g.avatars.values()) dot(a.body.group.position.x, a.body.group.position.z, '#4ae0ff', 4.5, true);
-    for (const o of g.entities.oozes) dot(o.pos.x, o.pos.z, o.kind === 'king' ? '#ff3a3a' : '#b04aff', o.kind === 'king' ? 4.5 : 3.2);
-    // quest targets
-    const tq = g.quests.tracked ? QUEST_BY_ID[g.quests.tracked] : null;
-    if (tq) {
-      const s = g.quests.state[tq.id];
-      const done = s?.status === 'ready' || (tq.type === 'deliver' && g.inv.count(tq.item!) >= tq.count);
-      if (done) { const n = g.entities.npcs.find((n) => n.id === tq.giver); if (n) dot(n.pos.x, n.pos.z, '#ff4a4a', 5, true); }
-      else if (tq.type === 'reach_pos') dot(RUINS.x, RUINS.z, '#ff4a4a', 5, true);
-      else if (tq.type === 'repair') dot(21, 11, '#ff4a4a', 5, true);
-      else if (tq.type === 'reach_y') dot(p.x, p.z - 300, '#ff4a4a', 5, true);
-      else if (tq.type === 'reach_biome') dot(p.x, p.z + 300, '#ff4a4a', 5, true);
-      else if (tq.type === 'weather') dot(0, 32, '#ff4a4a', 5, true);
+    if (!under) ctx.drawImage(w.mapCanvas, WX0, WZ0);
+    else {
+      // dungeon floor plan of the current level
+      for (const r of w.def.rooms) {
+        const same = Math.abs(r.y - p.y) < 5;
+        ctx.fillStyle = same ? '#6a6070' : '#2a2630';
+        ctx.fillRect(r.x0, r.z0, r.x1 - r.x0, r.z1 - r.z0);
+      }
+      ctx.strokeStyle = '#ffd27a'; ctx.lineWidth = 0.6;
+      for (const d of w.def.doors) if (Math.abs(d.y - p.y) < 5 && !g.openedDoors.has(d.id)) { ctx.beginPath(); ctx.moveTo(d.x, d.z - d.w / 2); ctx.lineTo(d.x, d.z + d.w / 2); ctx.stroke(); }
     }
+    const dot = (x: number, z: number, color: string, r: number) => {
+      ctx.fillStyle = color; ctx.strokeStyle = '#000'; ctx.lineWidth = 1 / scale;
+      ctx.beginPath(); ctx.arc(x, z, r / scale, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    };
+    for (const n of g.entities.npcs) if (Math.abs(n.pos.y - p.y) < 6) dot(n.pos.x, n.pos.z, '#ffd23a', 3);
+    for (const e of g.entities.enemies) if (!e.dead && Math.abs(e.pos.y - p.y) < 5 && e.pos.distanceTo(p) < 50) dot(e.pos.x, e.pos.z, e.kind === 'skeleton' ? '#e8e0c8' : '#c04aff', 2.6);
+    for (const c of g.entities.chests) if (!c.opened && Math.abs(c.y - p.y) < 5) dot(c.x, c.z, '#ffb03a', 2.4);
+    const b = g.entities.boss;
+    if (b && b.state !== 'dead' && Math.abs(b.pos.y - p.y) < 6) dot(b.pos.x, b.pos.z, '#ff3a2a', 5);
+    for (const a of g.avatars.values()) dot(a.body.group.position.x, a.body.group.position.z, '#4ae0ff', 3.5);
     ctx.restore();
+    // quest marker (clamped to the edge)
+    const t = g.questTarget(_q);
+    if (t) {
+      const dx = t.x - p.x, dz = t.z - p.z;
+      const c = Math.cos(yaw), s = Math.sin(yaw);
+      let sx = (dx * c - dz * s) * scale, sy = (dx * s + dz * c) * scale;
+      const len = Math.hypot(sx, sy), max = C - 9;
+      if (len > max) { sx *= max / len; sy *= max / len; }
+      ctx.fillStyle = '#ff4a3a'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(C + sx, C + sy - 7); ctx.lineTo(C + sx + 6, C + sy); ctx.lineTo(C + sx, C + sy + 7); ctx.lineTo(C + sx - 6, C + sy); ctx.closePath(); ctx.fill(); ctx.stroke();
+    }
+    // north marker
+    ctx.fillStyle = '#ff6a5a'; ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('N', C + Math.sin(yaw) * (C - 10), C - Math.cos(yaw) * (C - 10));
     // player arrow
-    ctx.fillStyle = '#fff';
-    ctx.strokeStyle = '#000';
-    ctx.beginPath();
-    ctx.moveTo(75, 68); ctx.lineTo(80, 80); ctx.lineTo(75, 77); ctx.lineTo(70, 80); ctx.closePath();
-    ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(C, C - 7); ctx.lineTo(C + 5, C + 6); ctx.lineTo(C, C + 3); ctx.lineTo(C - 5, C + 6); ctx.closePath(); ctx.fill(); ctx.stroke();
   }
 
   setPrompt(text: string | null) {
     const el = $('prompt');
-    if (!text) { el.style.display = 'none'; $('tTalk').classList.add('hidden'); return; }
+    if (!text) { if (el.style.display !== 'none') { el.style.display = 'none'; $('tTalk').classList.add('hidden'); } return; }
+    const html = IS_MOBILE ? `Tippe 💬 ${text}` : `<kbd>E</kbd>${text}`;
+    if (el.innerHTML !== html) el.innerHTML = html;
     el.style.display = 'block';
-    el.innerHTML = IS_MOBILE ? `Tippe 💬 ${text}` : `<kbd>E</kbd>${text}`;
     $('tTalk').classList.remove('hidden');
   }
-  setCrosshair(kind: '' | 'enemy' | 'npc' | 'block') {
+  setCrosshair(kind: '' | 'enemy' | 'npc') {
     const c = $('crosshair');
     if (c.dataset.k !== kind) { c.className = kind; c.dataset.k = kind; }
   }
-  setMine(p: number) {
-    const el = $('mineBar');
-    el.style.display = p > 0 ? 'block' : 'none';
-    (el.firstChild as HTMLElement).style.width = `${p * 100}%`;
+  hitMarker() {
+    const h = $('hitmark');
+    h.classList.remove('on'); void h.offsetWidth; h.classList.add('on');
+  }
+  showBossBar(v: boolean) { $('bossBar').classList.toggle('hidden', !v); this.bossLag = 1; }
+  showAreaTitle(name: string, cls = '') {
+    const el = $('areaTitle');
+    el.className = cls;
+    el.innerHTML = `${name}${cls === 'boss' ? '<small>– BOSS –</small>' : ''}`;
+    void el.offsetWidth;
+    el.classList.add('on');
+    this.areaT = 3;
+  }
+  showItemBanner(item: string) {
+    const d = ITEMS[item];
+    const el = $('banner');
+    el.innerHTML = `<img src="${this.icon(item)}"><div><div class="t">${d.name}</div><div class="d">${d.desc ?? ''}</div></div>`;
+    el.classList.add('on');
+    this.bannerT = 3.2;
+  }
+  flashObjective() { const o = $('objective'); o.classList.remove('flash'); void o.offsetWidth; o.classList.add('flash'); }
+  fade() { const f = $('fade'); f.classList.add('on'); setTimeout(() => f.classList.remove('on'), 60); }
+  showDeath(v: boolean) { $('death').classList.toggle('hidden', !v); }
+  showVictory(st: { time: number; kills: number; coins: number }) {
+    const m = Math.floor(st.time / 60), s = Math.floor(st.time % 60);
+    this.openWindow('Sieg!', 'victory', `<div class="victory"><div class="vt">⚔ Der Wächter der Tiefe ist besiegt ⚔</div>
+      <div class="info" style="font-size:15px">Das Licht kehrt in die Laternen von Brisenhafen zurück. Ein Portal öffnet sich in der Arena.</div>
+      <div class="stats"><div>Spielzeit<b>${m}:${String(s).padStart(2, '0')}</b></div><div>Besiegte Monster<b>${st.kills}</b></div><div>Belohnung<b>⛁ ${st.coins}</b></div></div>
+      <div class="info">+2 Heiltränke · Titel: <b style="color:#ffd27a">Held von Brisenhafen</b></div>
+      <div class="info">Nächstes Ziel: Kehre durch das Portal zu Marla zurück.</div>
+      <button class="mbtn" id="vOk" style="margin-top:12px">Weiter</button></div>`);
+    $('vOk').onclick = () => this.closeWindow();
   }
 
   // ===================================================== DIALOG
@@ -352,8 +361,8 @@ export class UI {
     // portrait
     if (this.prChar) this.prScene.remove(this.prChar.group);
     this.prChar = buildHumanoid(NPC_SPECS[npc.id]);
-    this.prChar.material.uniforms.uGamma.value = 1;
-    this.prChar.material.uniforms.uLocalLight.value.set(0.9, 0.5);
+    this.prChar.material.uniforms!.uGamma.value = 1;
+    this.prChar.material.uniforms!.uLocalLight.value.set(0.9, 0.5);
     this.prScene.add(this.prChar.group);
     this.prCam.position.set(0, 1.62, 2.3);
     this.prCam.lookAt(0, 1.52, 0);
@@ -383,49 +392,23 @@ export class UI {
     const g = this.game;
     const npc = this.dialogNpc!;
     const info = npc.info;
-    const inv = (it: string) => g.inv.count(it);
     const opts: DlgOpt[] = [];
-    const ready = g.quests.readyFor(npc.id, inv);
-    const avail = g.quests.available(npc.id);
-    const active = g.quests.activeFor(npc.id);
-    if (ready) opts.push({ label: `✔ Quest abschließen: ${ready.title}`, cls: 'quest', fn: () => { g.completeQuest(ready.id); this.mainDialog(ready.done); } });
-    if (avail) opts.push({ label: `❗ Quest: ${avail.title}`, cls: 'quest', fn: () => this.offer(avail) });
-    if (info.shop) opts.push({ label: '🛒 Laden öffnen / Handeln', fn: () => { this.closeDialog(); this.openShop(); } });
-    if (npc.id === 'nimbus') {
-      const unlocked = g.quests.unlocks.has('weather');
-      const qa = g.quests.state['q_weather']?.status === 'active';
-      const qs = g.quests.state['q_storm']?.status === 'active';
-      if (unlocked || qa || qs) opts.push({ label: '🌦 Wetter beschwören', fn: () => this.weatherMenu(unlocked, qa, qs) });
+    const story = g.storyFor(npc);
+    if (story && !prefix) {
+      const lbl = story.action === 'give_pistol' ? '✔ Pistole annehmen' : story.action === 'give_potions' ? '✔ Tränke annehmen' : story.action === 'advance' ? '✔ Verstanden' : '👍 Gern';
+      opts.push({ label: lbl, cls: 'quest', fn: () => { g.storyAction(story); this.mainDialog(story.action === 'give_pistol' ? 'Pass gut auf dich auf da draußen.' : 'Viel Glück, Abenteurer!'); } });
+      this.say(story.text, opts);
+      return;
     }
-    opts.push({ label: '🏘 Über die Stadt fragen', fn: () => this.mainDialogAbout() });
+    if (info.shop) opts.push({ label: '🛒 Handeln', fn: () => { this.closeDialog(); this.openShop(); } });
+    opts.push({ label: '❓ Erzähl mir mehr', fn: () => this.mainDialogAbout() });
     opts.push({ label: '👋 Tschüss', fn: () => this.closeDialog() });
-    let text = prefix ?? info.greet[Math.floor(Math.random() * info.greet.length)];
-    if (!prefix && active && !ready) text += ` (${active.title}: ${g.quests.trackerText(active.id, inv)})`;
-    if (!prefix && ready) text = 'Na, hast du es geschafft? Zeig mal her!';
+    const text = prefix ?? info.greet[Math.floor(Math.random() * info.greet.length)];
     this.say(text, opts);
   }
   private mainDialogAbout() {
     const info = this.dialogNpc!.info;
     this.say(info.about, [{ label: '↩ Zurück', fn: () => this.mainDialog('Noch etwas?') }, { label: '👋 Tschüss', fn: () => this.closeDialog() }]);
-  }
-  private offer(q: QuestDef) {
-    const g = this.game;
-    const rew = [`${q.reward.coins} Münzen`, ...(q.reward.items ?? []).map(([it, n]) => `${n}× ${ITEMS[it].name}`)].join(', ');
-    this.say(`${q.offer}\n\nBelohnung: ${rew}`, [
-      { label: '✔ Quest annehmen', cls: 'quest', fn: () => { g.acceptQuest(q.id); this.mainDialog('Danke! Ich zähle auf dich.'); } },
-      { label: '✖ Später vielleicht', fn: () => this.mainDialog('Kein Problem. Komm wieder, wenn du Zeit hast.') },
-    ]);
-  }
-  private weatherMenu(all: boolean, rainQ: boolean, stormQ: boolean) {
-    const g = this.game;
-    const list: Weather[] = all ? ['clear', 'cloudy', 'fog', 'rain', 'storm', 'snow'] : [];
-    if (!all && rainQ) list.push('rain');
-    if (!all && stormQ) list.push('storm');
-    if (stormQ && !list.includes('storm')) list.push('storm');
-    const opts: DlgOpt[] = list.map((w) => ({ label: `✨ ${WEATHER_NAMES[w]}`, fn: () => { g.summonWeather(w); this.mainDialog(`Der Kristall leuchtet auf … ${WEATHER_NAMES[w]} zieht auf!`); } }));
-    opts.push({ label: '♻ Automatischer Zyklus', fn: () => { g.summonWeather('auto'); this.mainDialog('Ich überlasse den Himmel wieder sich selbst.'); } });
-    opts.push({ label: '↩ Zurück', fn: () => this.mainDialog('Noch etwas?') });
-    this.say('Welches Wetter soll der Kristall rufen? Bei klarem Himmel und tiefer Sonne siehst du die schönsten Sonnenstrahlen.', opts);
   }
   dialogKey(n: number) {
     if (this.shown < this.fullText.length) { this.shown = this.fullText.length; return; }
@@ -488,88 +471,44 @@ export class UI {
 
   openShop() {
     const g = this.game;
-    const buy = Object.values(ITEMS).filter((d) => d.price);
+    const buy = ['potion', 'ammo'].map((id) => ITEMS[id]);
     const render = () => {
-      const sellable = Object.values(ITEMS).filter((d) => d.sell && g.inv.count(d.id) > 0);
-      let h = `<div class="info">Deine Münzen: <b style="color:#ffd23a">⛁ ${g.inv.coins}</b> · Gustav kauft auch Schleimgel und Erze.</div><div class="cols"><div><div class="sec">Kaufen</div>`;
+      let h = `<div class="info">Deine Münzen: <b style="color:#ffd23a">⛁ ${g.bag.coins}</b> · Heiltränke: ${g.bag.potions} · Munition: ${g.bag.ammo}</div><div class="sec">Kaufen</div>`;
       for (const d of buy) h += `<div class="row"><img src="${this.icon(d.id)}"><span class="nm">${d.name}${d.id === 'ammo' ? ' ×10' : ''}</span><span class="pr">⛁ ${d.price}</span><button class="opt" data-buy="${d.id}">Kaufen</button></div>`;
-      h += `</div><div><div class="sec">Verkaufen</div>`;
-      if (!sellable.length) h += `<div class="info">Nichts zu verkaufen.</div>`;
-      for (const d of sellable) h += `<div class="row"><img src="${this.icon(d.id)}"><span class="nm">${d.name} <small>(${g.inv.count(d.id)})</small></span><span class="pr">⛁ ${d.sell}</span><button class="opt" data-sell="${d.id}">Verkaufen</button></div>`;
-      h += '</div></div>';
       $('winBody').innerHTML = h;
       $('winBody').querySelectorAll<HTMLButtonElement>('[data-buy]').forEach((b) => (b.onclick = () => { g.buy(b.dataset.buy!); render(); }));
-      $('winBody').querySelectorAll<HTMLButtonElement>('[data-sell]').forEach((b) => (b.onclick = () => { g.sell(b.dataset.sell!); render(); }));
     };
     this.openWindow('Gustavs Handelskontor', 'shop', '');
     render();
   }
 
-  openInventory() {
-    const g = this.game;
-    this.invPick = -1;
-    const render = () => {
-      let h = `<div class="info">⛁ ${g.inv.coins} Münzen · Tippe einen Gegenstand an und dann einen anderen Platz zum Tauschen. Obere Reihe = Hotbar.</div><div class="sec">Hotbar</div><div class="grid">`;
-      const cell = (i: number) => {
-        const s = g.inv.slots[i];
-        return `<div class="slot ${i === this.invPick ? 'pick' : ''} ${i === g.inv.selected ? 'sel' : ''}" data-i="${i}">${s ? `<img src="${this.icon(s.item)}">${s.n > 1 ? `<span class="n">${s.n}</span>` : ''}` : ''}</div>`;
-      };
-      for (let i = 0; i < 9; i++) h += cell(i);
-      h += `</div><div class="sec">Rucksack</div><div class="grid">`;
-      for (let i = 9; i < 36; i++) h += cell(i);
-      h += `</div><div class="info" id="invInfo">${this.invPick >= 0 && g.inv.slots[this.invPick] ? this.itemInfo(g.inv.slots[this.invPick]!.item) : 'Waffen · Werkzeuge · Bau-Blöcke · Mikro-Voxel-Deko · Proviant'}</div>`;
-      const ps = this.invPick >= 0 ? g.inv.slots[this.invPick] : null;
-      if (ps && ITEMS[ps.item].kind === 'food') h += `<button class="opt quest" id="invUse">🍞 Essen / Benutzen</button>`;
-      $('winBody').innerHTML = h;
-      $('winBody').querySelectorAll<HTMLElement>('[data-i]').forEach((el) => (el.onclick = () => {
-        const i = +el.dataset.i!;
-        if (this.invPick < 0) { if (g.inv.slots[i]) this.invPick = i; }
-        else if (this.invPick === i) this.invPick = -1;
-        else { g.inv.swap(this.invPick, i); this.invPick = -1; this.markHotbar(); }
-        render();
-      }));
-      const use = $('winBody').querySelector<HTMLButtonElement>('#invUse');
-      if (use) use.onclick = () => { g.consumeFood(this.invPick); if (!g.inv.slots[this.invPick]) this.invPick = -1; render(); };
-    };
-    this.openWindow('Inventar', 'inv', '');
-    render();
-  }
-  private itemInfo(id: string) {
-    const d = ITEMS[id];
-    let s = `<b>${d.name}</b> – `;
-    if (d.desc) s += d.desc;
-    else if (d.kind === 'food') s += `${d.food ? `+${d.food} Food ` : ''}${d.heal ? `+${d.heal} HP` : ''}`;
-    else if (d.kind === 'block') s += 'Platzierbarer Block (Rechtsklick / ▣).';
-    return s;
-  }
-
   openJournal(fromMenu = false) {
     const g = this.game;
     const render = (tab: 'q' | 'c') => {
-      let h = `<div style="display:flex;gap:6px;margin-bottom:8px"><button class="opt ${tab === 'q' ? 'quest' : ''}" data-tab="q">📜 Quests</button><button class="opt ${tab === 'c' ? 'quest' : ''}" data-tab="c">🎮 Steuerung</button></div>`;
+      let h = `<div style="display:flex;gap:6px;margin-bottom:8px"><button class="opt ${tab === 'q' ? 'quest' : ''}" data-tab="q">📜 Hauptquest</button><button class="opt ${tab === 'c' ? 'quest' : ''}" data-tab="c">🎮 Steuerung</button></div>`;
       if (tab === 'q') {
-        const list = QUESTS.filter((q) => g.quests.state[q.id]);
-        if (!list.length) h += `<div class="info">Noch keine Quests. Sprich mit Leuten, über deren Kopf ein gelbes „!“ schwebt.</div>`;
-        for (const q of list) {
-          const s = g.quests.state[q.id];
-          const done = s.status === 'done';
-          h += `<div class="q ${done ? 'done' : ''} ${g.quests.tracked === q.id ? 'tracked' : ''}" data-q="${q.id}"><div class="t">${done ? '✔ ' : ''}${q.title}</div><div class="g">${NPC_INFO[q.giver].name} · ${NPC_INFO[q.giver].role}</div><div class="p">${done ? 'Abgeschlossen' : g.quests.trackerText(q.id, (it) => g.inv.count(it)) + ' · ' + q.hint}</div></div>`;
-        }
-        const open = QUESTS.filter((q) => !g.quests.state[q.id] && (!q.requires || g.quests.state[q.requires]?.status === 'done'));
-        if (open.length) h += `<div class="sec">Verfügbar bei</div><div class="info">${[...new Set(open.map((q) => NPC_INFO[q.giver].name))].join(', ')}</div>`;
-        h += `<div class="info">Tippe eine aktive Quest an, um sie im HUD zu verfolgen.</div>`;
+        h += `<div class="info" style="font-size:14px">„Der Wächter der Tiefe“ – Seit Tagen bebt der Boden unter Brisenhafen und die Laternen verlieren ihr Licht.</div>`;
+        STEPS.forEach((s, i) => {
+          if (i > g.step) return;
+          const done = i < g.step;
+          h += `<div class="q ${done ? 'done' : 'tracked'}"><div class="t">${done ? '✔ ' : '➤ '}${s.title}</div><div class="p">${done ? 'Erledigt' : s.hint}</div></div>`;
+        });
+        h += `<div class="info">Schlüssel: ${g.bag.keys.length ? g.bag.keys.map((k) => ITEMS[k].name).join(', ') : '—'} · Monster besiegt: ${g.kills}</div>`;
+        if (!fromMenu) h += `<button class="opt" id="jMap">🗺 Große Karte [M]</button>`;
       } else {
         h += `<div class="cols"><div><div class="sec">PC</div><table class="keys">
-          <tr><td>W A S D</td><td>Laufen</td></tr><tr><td>Maus</td><td>Umsehen</td></tr><tr><td>Shift</td><td>Sprinten</td></tr><tr><td>Leertaste</td><td>Springen / Schwimmen</td></tr>
-          <tr><td>Linksklick</td><td>Angreifen / Schießen / Abbauen</td></tr><tr><td>Rechtsklick</td><td>Platzieren / Essen</td></tr><tr><td>R</td><td>Nachladen</td></tr><tr><td>E</td><td>Sprechen</td></tr>
-          <tr><td>1–9 / Mausrad</td><td>Hotbar</td></tr><tr><td>I / Tab</td><td>Inventar</td></tr><tr><td>J / Q</td><td>Quest-Tagebuch</td></tr><tr><td>Esc</td><td>Pause</td></tr></table></div>
+          <tr><td>W A S D</td><td>Laufen</td></tr><tr><td>Maus</td><td>Umsehen</td></tr><tr><td>Shift</td><td>Sprinten (Ausdauer)</td></tr><tr><td>Leertaste</td><td>Springen / Schwimmen</td></tr>
+          <tr><td>Q / Strg</td><td>Ausweichrolle (unverwundbar)</td></tr><tr><td>Linksklick</td><td>Schwert-Kombo (3 Schläge) / Schießen</td></tr><tr><td>Rechtsklick / F halten</td><td>Blocken (Schwert)</td></tr><tr><td>R</td><td>Nachladen</td></tr>
+          <tr><td>H</td><td>Heiltrank trinken</td></tr><tr><td>E</td><td>Sprechen / Truhe / Tor</td></tr><tr><td>1–3 / Mausrad</td><td>Schwert · Pistole · Trank</td></tr><tr><td>M</td><td>Große Karte</td></tr><tr><td>J / Tab</td><td>Quest-Tagebuch</td></tr><tr><td>T</td><td>Chat</td></tr><tr><td>Esc</td><td>Pause</td></tr></table></div>
           <div><div class="sec">Smartphone</div><table class="keys">
-          <tr><td>Stick links</td><td>Laufen (ganz nach vorn = Sprint)</td></tr><tr><td>Rechts wischen</td><td>Umsehen</td></tr><tr><td>⚔</td><td>Angreifen / Abbauen (halten)</td></tr><tr><td>▣</td><td>Platzieren / Essen</td></tr>
-          <tr><td>⤒</td><td>Springen</td></tr><tr><td>💬</td><td>Sprechen (bei NPCs)</td></tr><tr><td>↻ » 🎒 📜 II</td><td>Nachladen, Sprint, Inventar, Quests, Pause</td></tr><tr><td>Hotbar</td><td>Antippen zum Wechseln</td></tr></table></div></div>`;
+          <tr><td>Stick links</td><td>Laufen (ganz nach vorn = Sprint)</td></tr><tr><td>Rechts wischen</td><td>Umsehen</td></tr><tr><td>⚔</td><td>Angreifen / Schießen (halten = Dauerfeuer)</td></tr><tr><td>⤳ / ⤒</td><td>Ausweichen / Springen</td></tr>
+          <tr><td>🛡</td><td>Blocken (halten)</td></tr><tr><td>🧪 / ↻</td><td>Heiltrank / Nachladen</td></tr><tr><td>💬</td><td>Sprechen · Truhe · Tor</td></tr><tr><td>Hotbar</td><td>Antippen zum Wechseln</td></tr></table></div></div>
+          <div class="info">Kampf-Tipp: Gegner leuchten rot auf, kurz bevor sie zuschlagen – dann blocken oder ausweichen. Der Wächter ist nach seinem Sprungangriff erschöpft: Sein Kern glüht, und er nimmt doppelten Schaden.</div>`;
       }
       $('winBody').innerHTML = h;
       $('winBody').querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => (b.onclick = () => render(b.dataset.tab as 'q')));
-      $('winBody').querySelectorAll<HTMLElement>('[data-q]').forEach((b) => (b.onclick = () => { if (g.quests.state[b.dataset.q!].status !== 'done') { g.quests.tracked = b.dataset.q!; render('q'); } }));
+      const jm = document.getElementById('jMap');
+      if (jm) jm.onclick = () => { this.closeWindow(); this.toggleBigMap(); };
     };
     this.openWindow('Quest-Tagebuch & Steuerung', fromMenu ? 'journal-menu' : 'journal', '');
     render(fromMenu ? 'c' : 'q');
@@ -582,10 +521,10 @@ export class UI {
     const rng = (key: keyof Settings, min: number, max: number, step: number) => `<input type="range" data-k="${key}" min="${min}" max="${max}" step="${step}" value="${s[key]}">`;
     const chk = (key: keyof Settings) => `<input type="checkbox" data-k="${key}" ${s[key] ? 'checked' : ''}>`;
     const h = `<div class="set">
-      <span>Render-Distanz (Chunks): <b id="rdv">${s.renderDistance}</b></span>${rng('renderDistance', 2, 12, 1)}
       <span>Texturpaket</span>${sel('texPack', [['hd', 'HD Micro-Voxel Pack (prozedural)'], ['internet', 'Internet-Pack (ProgrammerArt, CC BY)']])}
       <span>Texturauflösung</span>${sel('texRes', [[32, '32 px'], [64, '64 px'], [128, '128 px']])}
-      <span>Grafikqualität</span>${sel('quality', [[0, 'Niedrig'], [1, 'Mittel'], [2, 'Hoch'], [3, 'Ultra']])}
+      <span>Grafikqualität</span>${sel('quality', [[0, 'Niedrig (keine Schatten)'], [1, 'Mittel (Schatten 1024)'], [2, 'Hoch (Schatten 2048, 96 m)'], [3, 'Ultra (128 m Sichtweite)']])}
+      <span>Automatische Qualität (FPS-Anpassung)</span>${chk('autoQuality')}
       <span>Sonnenstrahlen / God Rays</span>${sel('godRays', [[0, 'Aus'], [1, 'Mittel'], [2, 'Hoch']])}
       <span>Laternen-Lichtqualität</span>${sel('lanternQuality', [[0, 'Einfach'], [1, 'Hoch (Flackern + Glow)']])}
       <span>Wetter-Modus</span>${sel('weatherMode', [['auto', 'Automatischer Zyklus'], ['clear', 'Klar'], ['cloudy', 'Bewölkt'], ['fog', 'Neblig'], ['rain', 'Regen'], ['storm', 'Gewitter'], ['snow', 'Schnee']])}
@@ -595,7 +534,7 @@ export class UI {
       <span>Lautstärke</span>${rng('volume', 0, 1, 0.05)}
       <span>Head-Bobbing</span>${chk('headBob')}
       <span>Automatisch hochsteigen</span>${chk('autoStep')}
-      <span>FPS / Frametime anzeigen</span>${chk('showFps')}
+      <span>FPS / Draw Calls anzeigen</span>${chk('showFps')}
     </div><div class="info">Einstellungen werden automatisch gespeichert.</div>`;
     this.openWindow('Einstellungen', fromMenu ? 'settings-menu' : 'settings', h);
     $('winBody').querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-k]').forEach((el) => {
@@ -606,7 +545,6 @@ export class UI {
         else if (k === 'texPack' || k === 'weatherMode') v = el.value;
         else v = Number(el.value);
         (s as unknown as Record<string, unknown>)[k] = v;
-        if (k === 'renderDistance') $('rdv').textContent = String(v);
         if (k === 'fov') $('fovv').textContent = String(v);
         g.applySettings(k);
       };
@@ -616,7 +554,7 @@ export class UI {
   openPause() {
     const h = `<div id="menuBtns">
       <button class="mbtn" data-a="resume">▶ Fortsetzen</button>
-      <button class="mbtn" data-a="inv">🎒 Inventar</button>
+      <button class="mbtn" data-a="map">🗺 Karte</button>
       <button class="mbtn" data-a="mp">👥 Mehrspieler</button>
       <button class="mbtn" data-a="journal">📜 Quest-Tagebuch & Steuerung</button>
       <button class="mbtn" data-a="settings">⚙ Einstellungen</button>
@@ -627,7 +565,7 @@ export class UI {
       sfx.ui();
       const a = b.dataset.a;
       if (a === 'resume') this.closeWindow();
-      if (a === 'inv') this.openInventory();
+      if (a === 'map') { this.closeWindow(); this.toggleBigMap(); }
       if (a === 'journal') this.openJournal();
       if (a === 'mp') this.openMultiplayer();
       if (a === 'settings') this.openSettings();
@@ -646,7 +584,7 @@ export class UI {
     const btns: [string, () => void][] = [
       [has ? '▶ Spiel fortsetzen' : '▶ Spiel starten', () => { this.hideMenu(); g.play(); }],
       ['👥 Mehrspieler', () => this.openMultiplayer()],
-      ['🌍 Neue Welt (Seed)', () => this.seedDialog()],
+      ['✦ Neues Abenteuer', () => this.seedDialog()],
       ['📜 Quest-Tagebuch & Steuerung', () => { this.hideMenu(true); this.openJournal(true); }],
       ['⚙ Einstellungen', () => { this.hideMenu(true); this.openSettings(true); }],
     ];
@@ -666,17 +604,9 @@ export class UI {
   }
   private seedDialog() {
     this.hideMenu(true);
-    const seed = Math.floor(Math.random() * 999999);
-    this.openWindow('Neue Welt erschaffen', 'seed', `<div class="set"><span>Seed (Zahl oder Wort)</span><input id="seedIn" value="${seed}" style="width:170px"></div>
-      <div class="info">Achtung: Ein neues Spiel überschreibt deinen Spielstand (Quests, Inventar, Bauwerke).</div>
-      <button class="mbtn" id="seedGo" style="margin-top:10px">🌍 Welt erschaffen</button>`);
-    $('seedGo').onclick = () => {
-      const v = ($('seedIn') as HTMLInputElement).value.trim() || String(seed);
-      this.windowOpen = null;
-      $('window').classList.add('hidden');
-      this.menuVisible = false;
-      this.game.newGame(v);
-    };
+    this.openWindow('Neues Abenteuer', 'seed', `<div class="info" style="font-size:15px">Ein neues Spiel setzt Hauptquest, Schlüssel, Truhen und Inventar zurück.</div>
+      <button class="mbtn" id="seedGo" style="margin-top:12px">✦ Neues Abenteuer beginnen</button>`);
+    $('seedGo').onclick = () => this.game.newGame();
   }
 
   setLoading(text: string | null, frac = 0) {
@@ -690,7 +620,7 @@ export class UI {
     if (!this.self || this.selfColor !== g.playerColor) {
       if (this.self) this.selfScene.remove(this.self.group);
       this.self = buildHumanoid(playerSpec(g.playerColor));
-      this.self.material.uniforms.uGamma.value = 1;
+      this.self.material.uniforms!.uGamma.value = 1;
       this.selfScene.add(this.self.group);
       this.selfColor = g.playerColor;
       this.selfCam.position.set(0.2, 1.42, 2.9);
@@ -702,8 +632,8 @@ export class UI {
     this.selfT += dt;
     const speed = Math.hypot(p.vel.x, p.vel.z);
     this.selfWalk += dt * speed * 2.2;
-    setHeldItem(h, g.inv.current?.item ?? null);
-    const swinging = g.vm.anim === 'swing' || g.vm.anim === 'mine' || g.vm.anim === 'shoot' ? 1 - Math.min(1, (performance.now() % 400) / 400) : 0;
+    setHeldItem(h, g.slotItem());
+    const swinging = g.vm.anim === 'swing' || g.vm.anim === 'swing2' || g.vm.anim === 'swing3' || g.vm.anim === 'shoot' ? 1 - Math.min(1, (performance.now() % 400) / 400) : 0;
     animateHumanoid(h, this.selfT, this.selfWalk, speed, swinging, p.pitch);
     h.group.rotation.y = 0.35 + Math.sin(this.selfT * 0.5) * 0.12;
     h.head.rotation.y = Math.sin(this.selfT * 0.7) * 0.25;
@@ -713,11 +643,11 @@ export class UI {
     this.lastHp = p.hp;
     this.hitT = Math.max(0, this.hitT - dt);
     this.healT = Math.max(0, this.healT - dt);
-    const m = h.material.uniforms;
+    const m = h.material.uniforms!;
     if (this.hitT > 0) { m.uHit.value = this.hitT * 1.4; m.uHitColor.value.setRGB(1.6, 0.35, 0.3); h.group.position.x = Math.sin(this.selfT * 60) * 0.03; }
     else if (this.healT > 0) { m.uHit.value = this.healT * 0.8; m.uHitColor.value.setRGB(0.5, 1.6, 0.6); h.group.position.x = 0; }
     else { m.uHit.value = 0; h.group.position.x = 0; if ($('selfFrame').className) $('selfFrame').className = ''; }
-    const [sky, bl] = g.world.lightAt(p.pos.x, p.pos.y, p.pos.z);
+    const [sky, bl] = g.world.lightAt(p.pos.x, p.pos.y, p.pos.z, _l);
     m.uLocalLight.value.set(Math.max(0.55, sky), Math.min(1, Math.sqrt(bl) + 0.2));
     if (this.dialogNpc) return; // renderer busy with the dialog portrait
     this.prRenderer.setClearColor(0x000000, 0);
@@ -900,13 +830,14 @@ export class UI {
       el.addEventListener('pointerleave', off);
     };
     hold('tAttack', (v) => { g.input.attackHeld = v; if (v) g.input.pressed.add('Mouse0'); });
-    hold('tUse', (v) => { g.input.useHeld = v; if (v) g.input.pressed.add('Mouse2'); });
+    hold('tBlock', (v) => { g.input.useHeld = v; if (v && g.slot !== 0) g.selectSlot(0); });
     hold('tJump', (v) => (g.input.touchJump = v));
     const tap = (id: string, fn: () => void) => $(id).addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); sfx.unlock(); fn(); });
     tap('tTalk', () => g.input.pressed.add('KeyE'));
-    tap('tBuild', () => g.toggleBuildMode());
+    tap('tDodge', () => g.input.pressed.add('Dodge'));
+    tap('tPotion', () => g.drinkPotion());
+    tap('tReload', () => { if (g.slot !== 1) g.selectSlot(1); else g.input.pressed.add('KeyR'); });
     tap('tChat', () => this.openChat());
-    tap('tInv', () => this.openInventory());
     tap('tQuest', () => this.openJournal());
     tap('tPause', () => this.openPause());
   }

@@ -79,6 +79,11 @@ export class Sfx {
     this.noise(2.6, 0.9 * Math.max(0.3, 1 - dist / 200), 180, 'lowpass', 0.5, delay);
     this.noise(1.2, 0.5, 600, 'lowpass', 0.5, delay);
   }
+  block() { this.tone(820, 0.12, 'square', 0.07, -300); this.noise(0.08, 0.12, 3200, 'bandpass', 3); }
+  drink() { for (let i = 0; i < 3; i++) setTimeout(() => this.tone(300 + i * 90, 0.08, 'sine', 0.06, 120), i * 110); }
+  roar() { this.tone(70, 1.4, 'sawtooth', 0.16, -30); this.noise(1.2, 0.18, 400); }
+  victory() { [523, 659, 784, 1047, 784, 1047].forEach((f, i) => setTimeout(() => this.tone(f, 0.25, 'triangle', 0.08), i * 160)); }
+  door() { this.noise(0.9, 0.12, 300); this.tone(110, 0.6, 'square', 0.03, -40); }
   voice(pitch: number) { this.tone(pitch * (0.85 + Math.random() * 0.3), 0.05, 'square', 0.035); }
   rain(amount: number) {
     if (!this.ctx || !this.master || !this.noiseBuf) return;

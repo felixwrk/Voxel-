@@ -1,36 +1,49 @@
 import * as THREE from 'three';
 import { buildBlockTextures } from './textures';
-import { buildTown, TownData, F0 } from './town';
-import { World, RayHit } from './world';
+import { VoxWorld } from './voxworld';
+import { areaAt, Area } from './worlddef';
 import { Net, Msg, PlayerState, Welcome } from './net';
 import { RemoteAvatar } from './avatars';
 import { PLAYER_COLORS } from './characters';
 import { Sky, Weather } from './sky';
 import { Pipeline } from './post';
-import { Entities, Ooze } from './entities';
+import { Entities, Enemy, Npc } from './entities';
 import { Player } from './player';
 import { ViewModel } from './viewmodel';
 import { UI } from './ui';
 import { Input } from './input';
-import { Inventory } from './inventory';
-import { QuestLog, QUEST_BY_ID, QUESTS, REPAIR_BLOCKS } from './quests';
 import { ITEMS } from './items';
-import { B, BLOCKS } from './blocks';
-import { LU } from './lighting';
+import { LU, V3 } from './lighting';
 import { sfx } from './audio';
-import { hashString } from './noise';
-import { RUINS } from './worldgen';
+import { STEPS, stepIndex, storyLine, Line } from './story';
 import { loadSettings, saveSettings, Settings, IS_MOBILE, loadSave, writeSave, clearSave } from './settings';
+import './props3';
 
-const PIXEL_RATIO = [0.6, 0.85, 1, Math.min(2, window.devicePixelRatio || 1)];
+// ---------------------------------------------------------------------------
+// Quality presets (pixel ratio is additionally capped: 1.5 desktop / 1.25 mobile)
+// ---------------------------------------------------------------------------
+const DPR_CAP = IS_MOBILE ? 1.25 : 1.5;
+const Q = [
+  { name: 'Niedrig', pr: 0.7, shadow: 0, view: 64 },
+  { name: 'Mittel', pr: 1.0, shadow: 1024, view: 80 },
+  { name: 'Hoch', pr: 1.5, shadow: IS_MOBILE ? 1024 : 2048, view: 96 },
+  { name: 'Ultra', pr: 1.5, shadow: IS_MOBILE ? 1024 : 2048, view: 128 },
+];
+export const SLOTS = ['sword', 'pistol', 'potion'] as const;
+const SAVE_V = 3;
+
+const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _l: [number, number] = [0, 0];
+const _c = new THREE.Color(), _c2 = new THREE.Color();
+const _size = new THREE.Vector2();
+
+export interface Bag { coins: number; potions: number; ammo: number; mag: number; pistol: boolean; keys: string[] }
 
 export class Game {
   renderer: THREE.WebGLRenderer;
   scene = new THREE.Scene();
-  camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.06, 900);
+  camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.06, 600);
   settings: Settings = loadSettings();
-  town!: TownData;
-  world!: World;
+  world!: VoxWorld;
   sky!: Sky;
   pipeline!: Pipeline;
   entities!: Entities;
@@ -38,57 +51,82 @@ export class Game {
   vm!: ViewModel;
   ui!: UI;
   input: Input;
-  inv = Inventory.starter();
-  quests = new QuestLog();
   tex!: THREE.DataArrayTexture;
-  seedStr = 'brisenhafen';
+  sun = new THREE.DirectionalLight(0xffffff, 2);
+  hemi = new THREE.HemisphereLight(0xbcd0ff, 0x4a3a2a, 1);
+  fog = new THREE.Fog(0xb8cce0, 40, 160);
   state: 'loading' | 'menu' | 'play' = 'loading';
   paused = false;
   godMode = false;
   fps = 60;
   frameMs = 0;
+  drawCalls = 0;
+  triangles = 0;
+  camShake = 0;
+  quality = 2;
+  // ---------------- story / inventory
+  step = 0;
+  bag: Bag = { coins: 0, potions: 0, ammo: 0, mag: 7, pistol: false, keys: [] };
+  slot = 0;
+  openedChests = new Set<string>();
+  openedDoors = new Set<string>();
+  bossDefeated = false;
+  kills = 0;
+  playTime = 0;
+  checkpoint = new THREE.Vector3(-12.5, 8, -9.5);
+  area: Area | null = null;
+  // ---------------- combat state
+  private combo = 0;
+  private comboT = 0;
+  private attackCd = 0;
+  private pendingHit = 0;
+  private pendingDmg = 0;
+  private reloadT = 0;
+  private potionCd = 0;
+  private muzzle = 0;
+  private deadT = 0;
+  private portal: THREE.Mesh | null = null;
+  // ---------------- misc
   private last = performance.now();
   private time = 0;
-  private attackCd = 0;
-  private useCd = 0;
-  private reloadT = 0;
-  private mineKey = '';
-  private mineProg = 0;
-  private digSoundT = 0;
-  private questT = 0;
   private saveT = 0;
-  private muzzle = 0;
   private menuAngle = 0.6;
   private fpsAcc = 0;
   private fpsN = 0;
-  buildMode: 'mini' | 'block' = 'block';
+  private autoT = 0;
+  private fogNear = 40;
+  private fogFar = 160;
+  private underK = 0;
+  private stepT = 0;
+  private shadowFrame = 0;
   net = new Net();
   avatars = new Map<string, RemoteAvatar>();
-  selection: THREE.LineSegments;
   private netT = 0;
   actFlag = 0;
-  chests: { id: string; x: number; y: number; z: number }[] = [];
-  openedChests = new Set<string>();
   playerName = localStorage.getItem('mvrpg-name') || 'Abenteurer-' + Math.floor(Math.random() * 900 + 100);
   playerColor = PLAYER_COLORS[Math.floor(Math.random() * PLAYER_COLORS.length)];
-  private spSnapshot: { seed: string } | null = null;
 
   constructor(private canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false });
     this.renderer.autoClear = false;
     this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
-    this.renderer.setPixelRatio(PIXEL_RATIO[this.settings.quality]);
-    this.renderer.setSize(innerWidth, innerHeight, false);
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.info.autoReset = false;
+    this.quality = this.settings.quality;
     this.input = new Input(canvas);
-    const sg = new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1));
-    this.selection = new THREE.LineSegments(sg, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.75, depthTest: true }));
-    this.selection.visible = false;
-    this.selection.renderOrder = 4;
-    this.scene.add(this.selection);
     const pc = Number(localStorage.getItem('mvrpg-color'));
     if (pc) this.playerColor = pc;
-    this.input.onWheel = (d) => this.selectSlot((this.inv.selected + d + 9) % 9);
+    this.input.onWheel = (d) => this.selectSlot((this.slot + d + 3) % 3);
     this.applyInputSettings();
+    // lights: ONE directional sun/moon with a shadow map + hemisphere ambient
+    this.sun.castShadow = true;
+    this.sun.shadow.bias = -0.0006;
+    this.sun.shadow.normalBias = 0.04;
+    const sc = this.sun.shadow.camera;
+    sc.left = sc.bottom = -36; sc.right = sc.top = 36; sc.near = 1; sc.far = 220;
+    this.scene.add(this.sun, this.sun.target, this.hemi);
+    this.scene.fog = this.fog;
     addEventListener('resize', () => this.resize());
     document.addEventListener('pointerlockchange', () => {
       if (this.state === 'play' && !document.pointerLockElement && !this.ui.modalOpen && !IS_MOBILE) this.ui.openPause();
@@ -97,50 +135,56 @@ export class Game {
     document.addEventListener('visibilitychange', () => { if (document.hidden && this.state === 'play') this.saveGame(); });
   }
 
-  private step = (msg: string, f: number) => {
+  private stepLoad = (msg: string, f: number) => {
     this.ui?.setLoading(msg, f);
     return new Promise<void>((r) => requestAnimationFrame(() => setTimeout(r, 0)));
   };
 
   async init() {
     this.ui = new UI(this);
-    await this.step('Erzeuge HD Mikro-Voxel-Texturen …', 0.05);
+    await this.stepLoad('Erzeuge HD Mikro-Voxel-Texturen …', 0.05);
     this.tex = await buildBlockTextures({ res: this.settings.texRes, pack: this.settings.texPack, baseUrl: './' });
-    await this.step('Baue die Hafenstadt Brisenhafen …', 0.2);
-    this.town = buildTown();
-    const save = loadSave();
-    if (save?.seed) this.seedStr = save.seed;
-    this.createWorld();
-    this.sky = new Sky(this.world, this.settings.quality / 3);
+    await this.stepLoad('Baue Brisenhafen, den Düsterwald und die Katakomben …', 0.15);
+    this.world = new VoxWorld(this.tex);
+    this.scene.add(this.world.root);
+    this.sky = new Sky(this.world, this.quality / 3);
     this.sky.onThunder = (d) => sfx.thunder(d);
     this.sky.onSplash = (x, y, z) => this.entities.burst(x, y + 0.05, z, 0xbfd8f0, 2, 1.2, 0.05, 0.3, 10);
     this.scene.add(this.sky.group);
     this.pipeline = new Pipeline(this.renderer);
     this.pipeline.raysQuality = this.settings.godRays;
+    this.pipeline.exposure = 1.08;
     this.player = new Player(this);
     this.vm = new ViewModel();
-    this.quests.onChange = () => this.ui.markHotbar();
-    this.quests.onReady = (q) => { this.ui.toast(`✔ ${q.title} – zurück zu ${QUEST_BY_ID[q.id] ? this.npcName(q.giver) : ''}`, 'quest'); sfx.quest(); };
-    this.inv.onChange = () => this.ui.markHotbar();
-    if (save) this.loadSaveData(save);
-    else this.freshStart();
+    this.applyQuality();
+    const save = loadSave();
+    const valid = save && save.v === SAVE_V;
+    if (valid) this.loadSaveData(save); else this.freshStart();
     if (this.settings.weatherMode !== 'auto') this.sky.setWeather(this.settings.weatherMode, false);
 
-    await this.step('Generiere Chunks …', 0.35);
-    const r = Math.min(3, this.world.renderDistance);
-    this.world.preload(this.player.pos.x, this.player.pos.z, r);
-    await this.step('Lade Stadtviertel …', 0.6);
-    this.world.preload(12, 0, 2);
-    await this.step('Platziere Requisiten & Bewohner …', 0.75);
+    await this.stepLoad('Platziere Bäume, Laternen & Requisiten (Instancing) …', 0.3);
+    this.world.buildProps();
     this.entities = new Entities(this);
     this.scene.add(this.entities.group);
-    this.entities.buildProps(this.town.props);
-    this.chests = this.town.props.filter((p) => p.type === 'chest').map((p) => ({ id: `${p.x},${p.y},${p.z}`, x: p.x, y: p.y, z: p.z }));
-    this.setupNet();
-    this.entities.spawnNpcs();
+    this.entities.spawnAll(this.world.def.monsters, this.bossDefeated);
+    for (const id of this.openedDoors) this.entities.openDoor(id, true);
+    for (const id of this.openedChests) this.entities.markChestOpened(id);
     this.entities.glowEnabled = this.settings.lanternQuality === 1;
     LU.uFlicker.value = this.settings.lanternQuality;
-    await this.step('Rendere Item-Icons …', 0.9);
+    if (this.bossDefeated) this.spawnPortal();
+    this.setupNet();
+
+    // mesh the zones around the menu camera and the player (Web Workers)
+    const p = this.player.pos;
+    this.world.update(p.x, p.z);
+    for (let i = 0; i < 600; i++) {
+      const miss = this.world.missingNear(p.x, p.z, 40) + this.world.missingNear(8, 2, 40);
+      this.ui.setLoading(`Greedy-Meshing der Mikro-Voxel-Zonen … (${this.world.zonesDone} fertig)`, 0.4 + Math.min(0.5, this.world.zonesDone / 40));
+      if (miss === 0) break;
+      this.world.update(i % 2 ? p.x : 8, i % 2 ? p.z : 2);
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    await this.stepLoad('Rendere Item-Icons …', 0.92);
     this.ui.buildIcons();
     this.resize();
     this.ui.setLoading(null);
@@ -151,72 +195,62 @@ export class Game {
     requestAnimationFrame(this.loop);
   }
 
-  private createWorld() {
-    if (this.world) this.scene.remove(this.world.root);
-    this.world = new World(hashString(this.seedStr), this.town, this.tex);
-    this.world.renderDistance = this.settings.renderDistance;
-    this.scene.add(this.world.root);
-    this.world.onEdit = (op) => { if (this.net.online) this.net.send({ t: 'edit', op, from: this.net.myId }); };
-    if (this.sky) (this.sky as unknown as { world: World }).world = this.world;
-  }
-
   private freshStart() {
-    this.player.pos.set(3.5, F0, 6.5);
-    this.player.yaw = Math.PI * 0.85;
+    const s = this.world.def.landmarks.spawn;
+    this.player.pos.set(s[0], s[1], s[2]);
+    this.player.yaw = Math.PI * 0.5;
     this.player.pitch = -0.05;
-    this.inv = Inventory.starter();
-    this.inv.onChange = () => this.ui.markHotbar();
-    this.quests = new QuestLog();
-    this.quests.onChange = () => this.ui.markHotbar();
-    this.quests.onReady = (q) => { this.ui.toast(`✔ ${q.title} – zurück zu ${this.npcName(q.giver)}`, 'quest'); sfx.quest(); };
-    this.quests.accept('q_ooze');
-    this.sky.time = 0.36;
-  }
-
-  npcName(id: string) {
-    return ({ gustav: 'Gustav', erin: 'Erin', bruno: 'Bruno', nimbus: 'Nimbus', kira: 'Kira' } as Record<string, string>)[id] ?? id;
+    this.player.hp = 100;
+    this.checkpoint.set(s[0], s[1], s[2]);
+    this.bag = { coins: 10, potions: 1, ammo: 0, mag: 7, pistol: false, keys: [] };
+    this.step = 0;
+    this.slot = 0;
+    this.kills = 0;
+    this.playTime = 0;
+    this.openedChests.clear();
+    this.openedDoors.clear();
+    this.bossDefeated = false;
+    this.sky.time = 0.34;
   }
 
   hasSave() {
-    return !!loadSave();
+    const s = loadSave();
+    return !!s && s.v === SAVE_V;
   }
 
   // ------------------------------------------------------------ save / load
   saveGame() {
     if (this.state !== 'play' && this.state !== 'menu') return;
-    if (this.net.role === 'client') return; // a visited world is not saved locally
-    const mods = this.world.serializeMods();
-    writeSave({ v: 2, chests: [...this.openedChests], buildMode: this.buildMode, seed: this.seedStr, player: this.player.serialize(), inv: this.inv.serialize(), quests: this.quests.serialize(), mods, time: this.sky.time, weather: this.sky.weather, autoWeather: this.sky.autoWeather });
+    if (this.net.role === 'client') return;
+    writeSave({
+      v: SAVE_V, step: this.step, bag: this.bag, slot: this.slot, chests: [...this.openedChests], doors: [...this.openedDoors],
+      boss: this.bossDefeated, kills: this.kills, playTime: this.playTime, cp: this.checkpoint.toArray(),
+      player: this.player.serialize(), time: this.sky.time, weather: this.sky.weather, autoWeather: this.sky.autoWeather,
+    });
   }
   private loadSaveData(s: any) {
     try {
+      this.freshStart();
       this.player.load(s.player);
-      this.inv.load(s.inv);
-      this.quests.load(s.quests);
-      if (s.v === 2) this.world.loadMods(s.mods);
+      this.step = s.step ?? 0;
+      this.bag = { ...this.bag, ...s.bag };
+      this.slot = s.slot ?? 0;
       this.openedChests = new Set(s.chests ?? []);
-      if (s.buildMode) this.buildMode = s.buildMode;
-      this.sky.time = s.time ?? 0.36;
+      this.openedDoors = new Set(s.doors ?? []);
+      this.bossDefeated = !!s.boss;
+      this.kills = s.kills ?? 0;
+      this.playTime = s.playTime ?? 0;
+      if (s.cp) this.checkpoint.fromArray(s.cp);
+      this.sky.time = s.time ?? 0.34;
       if (s.weather) this.sky.setWeather(s.weather, s.autoWeather ?? true);
     } catch (e) {
       console.warn('Savegame defekt – starte neu', e);
       this.freshStart();
     }
   }
-  newGame(seed: string) {
+  newGame() {
     clearSave();
-    this.seedStr = seed;
-    this.entities.clearMonsters();
-    for (const d of this.entities.drops) this.entities.group.remove(d.mesh);
-    this.entities.drops = [];
-    this.createWorld();
-    this.freshStart();
-    this.player.hp = 100;
-    this.player.food = 94;
-    this.world.preload(this.player.pos.x, this.player.pos.z, Math.min(3, this.world.renderDistance));
-    this.ui.markHotbar();
-    this.ui.toast(`Neue Welt „${seed}“ erschaffen`);
-    this.play();
+    location.reload();
   }
 
   // ------------------------------------------------------------ state
@@ -229,11 +263,11 @@ export class Game {
     sfx.setVolume(this.settings.volume);
     if (!IS_MOBILE) this.input.requestLock();
     this.ui.markHotbar();
-    this.vm.setItem(this.inv.current?.item ?? null);
-    if (!this.quests.state['q_trade'] && !localStorage.getItem('mvrpg-intro')) {
-      localStorage.setItem('mvrpg-intro', '1');
-      this.ui.toast('Willkommen in Brisenhafen! Erin von der Stadtwache braucht Hilfe gegen die Ooze.', 'quest');
-      this.ui.toast(IS_MOBILE ? 'Stick = laufen · rechts wischen = umsehen · ⚔ = angreifen' : 'WASD laufen · Maus umsehen · Klick angreifen · E sprechen');
+    this.vm.setItem(this.slotItem());
+    if (this.step === 0 && !localStorage.getItem('mvrpg-intro3')) {
+      localStorage.setItem('mvrpg-intro3', '1');
+      this.ui.toast('Brisenhafen bebt … Sprich mit Marla, der Wirtin der Taverne.', 'quest');
+      this.ui.toast(IS_MOBILE ? 'Stick = laufen · rechts wischen = umsehen · ⚔ angreifen · 💬 sprechen' : 'WASD laufen · Maus umsehen · Klick angreifen · E sprechen · Shift sprinten · Q/Strg ausweichen');
     }
   }
   toMenu() {
@@ -247,26 +281,38 @@ export class Game {
     if (this.state === 'play' && !this.ui.modalOpen && !IS_MOBILE) this.input.requestLock();
   }
 
+  // ------------------------------------------------------------ quality
+  applyQuality() {
+    const q = Q[this.quality];
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, DPR_CAP, q.pr));
+    this.renderer.shadowMap.enabled = q.shadow > 0;
+    if (q.shadow && this.sun.shadow.mapSize.x !== q.shadow) {
+      this.sun.shadow.mapSize.set(q.shadow, q.shadow);
+      this.sun.shadow.map?.dispose();
+      this.sun.shadow.map = null as unknown as THREE.WebGLRenderTarget;
+    }
+    this.sun.castShadow = q.shadow > 0;
+    this.world.viewDist = q.view;
+    this.camera.far = q.view + 60;
+    this.camera.updateProjectionMatrix();
+    this.resize();
+  }
   resize() {
-    this.renderer.setPixelRatio(PIXEL_RATIO[this.settings.quality]);
     this.renderer.setSize(innerWidth, innerHeight, false);
-    const s = this.renderer.getDrawingBufferSize(new THREE.Vector2());
-    this.pipeline?.setSize(s.x, s.y);
+    this.renderer.getDrawingBufferSize(_size);
+    this.pipeline?.setSize(_size.x, _size.y);
     this.camera.aspect = innerWidth / innerHeight;
     this.camera.updateProjectionMatrix();
     this.vm?.setAspect(this.camera.aspect);
   }
-
   private applyInputSettings() {
     this.input.sensitivity = this.settings.sensitivity;
     this.input.touchSensitivity = this.settings.touchSensitivity;
   }
-
   async applySettings(key: keyof Settings) {
     saveSettings(this.settings);
     const s = this.settings;
     switch (key) {
-      case 'renderDistance': this.world.renderDistance = s.renderDistance; break;
       case 'texRes':
       case 'texPack': {
         const old = this.tex;
@@ -275,7 +321,7 @@ export class Game {
         old.dispose();
         break;
       }
-      case 'quality': this.resize(); break;
+      case 'quality': this.quality = s.quality; this.applyQuality(); break;
       case 'godRays': this.pipeline.raysQuality = s.godRays; break;
       case 'lanternQuality': LU.uFlicker.value = s.lanternQuality; this.entities.glowEnabled = s.lanternQuality === 1; break;
       case 'weatherMode': this.sky.setWeather(s.weatherMode === 'auto' ? this.sky.weather : s.weatherMode, s.weatherMode === 'auto'); break;
@@ -283,408 +329,386 @@ export class Game {
       default: this.applyInputSettings();
     }
   }
+  /** FPS adaptation: lower the preset when the frame rate stays low */
+  private autoQuality(dt: number) {
+    if (!this.settings.autoQuality || this.state !== 'play') return;
+    this.autoT += dt;
+    if (this.autoT < 4) return;
+    if (this.fps < 38 && this.quality > 0) {
+      this.quality--;
+      this.applyQuality();
+      this.ui.toast(`Auto-Qualität: ${Q[this.quality].name} (${Math.round(this.fps)} FPS)`);
+      this.autoT = 0;
+    } else if (this.fps > 58 && this.quality < this.settings.quality && this.autoT > 12) {
+      this.quality++;
+      this.applyQuality();
+      this.autoT = 0;
+    } else if (this.autoT > 12) this.autoT = 4;
+  }
 
-  // ------------------------------------------------------------ actions
+  // ------------------------------------------------------------ inventory helpers
+  slotItem(i = this.slot): string | null {
+    const id = SLOTS[i];
+    if (id === 'pistol' && !this.bag.pistol) return null;
+    if (id === 'potion' && this.bag.potions <= 0) return null;
+    return id;
+  }
   selectSlot(i: number) {
-    if (i === this.inv.selected) return;
-    this.inv.selected = i;
+    if (i === this.slot) return;
+    if (SLOTS[i] === 'pistol' && !this.bag.pistol) { this.ui.toast('Du hast noch keine Pistole – Erin hat eine für dich.'); return; }
+    this.slot = i;
     this.reloadT = 0;
     this.ui.markHotbar();
-    this.vm.setItem(this.inv.current?.item ?? null);
+    this.vm.setItem(this.slotItem());
     sfx.click();
   }
+  hasKey(k: string) { return this.bag.keys.includes(k); }
 
-  acceptQuest(id: string) {
-    this.quests.accept(id);
-    this.ui.toast(`Neue Quest: ${QUEST_BY_ID[id].title}`, 'quest');
-    sfx.quest();
-  }
-  completeQuest(id: string) {
-    const q = QUEST_BY_ID[id];
-    if (q.type === 'deliver' && !this.inv.remove(q.item!, q.count)) return;
-    this.quests.complete(id);
-    this.inv.coins += q.reward.coins;
-    for (const [it, n] of q.reward.items ?? []) {
-      const left = this.inv.add(it, n);
-      if (left) this.entities.spawnDrop(it, left, this.player.pos.x, this.player.pos.y + 1, this.player.pos.z);
+  pickup(item: string, n: number) {
+    const b = this.bag;
+    if (item === 'coin') { b.coins += n; sfx.coin(); this.ui.markHotbar(); return; }
+    if (item === 'potion') b.potions += n;
+    else if (item === 'ammo') b.ammo += n;
+    else if (ITEMS[item]?.kind === 'misc') {
+      if (!b.keys.includes(item)) b.keys.push(item);
+      this.ui.showItemBanner(item);
+      sfx.quest();
+      const want = STEPS[this.step];
+      if (want?.target === 'item' && want.item === item) this.advance();
     }
-    if (q.reward.unlock) this.quests.unlocks.add(q.reward.unlock);
-    this.ui.toast(`Quest abgeschlossen: ${q.title}  (+${q.reward.coins} ⛁)`, 'quest');
-    sfx.quest();
     sfx.coin();
-    const next = QUESTS.find((x) => x.requires === id);
-    if (next) setTimeout(() => this.ui.toast(`${this.npcName(next.giver)} hat eine neue Aufgabe für dich (!)`), 1500);
-    this.saveGame();
+    this.ui.toast(`+${n > 1 ? n + '× ' : ''}${ITEMS[item]?.name ?? item}`);
+    this.ui.markHotbar();
   }
   buy(item: string) {
     const d = ITEMS[item];
     if (!d.price) return;
-    if (this.inv.coins < d.price) { this.ui.toast('Nicht genug Münzen!'); sfx.empty(); return; }
-    this.inv.coins -= d.price;
-    const n = item === 'ammo' ? 10 : 1;
-    const left = this.inv.add(item, n);
-    if (left) this.entities.spawnDrop(item, left, this.player.pos.x, this.player.pos.y + 1, this.player.pos.z);
-    sfx.coin();
-    if (d.kind === 'food' && d.food) this.quests.progress('buy_food', 1);
+    if (this.bag.coins < d.price) { this.ui.toast('Nicht genug Münzen!'); sfx.empty(); return; }
+    this.bag.coins -= d.price;
+    this.pickup(item, item === 'ammo' ? 10 : 1);
   }
-  sell(item: string) {
-    const d = ITEMS[item];
-    if (!d.sell || !this.inv.remove(item, 1)) return;
-    this.inv.coins += d.sell;
-    sfx.coin();
+  drinkPotion() {
+    if (this.potionCd > 0 || this.player.dead) return;
+    if (this.bag.potions <= 0) { this.ui.toast('Keine Heiltränke!'); sfx.empty(); return; }
+    if (this.player.hp >= this.player.maxHp) { this.ui.toast('Du bist bei voller Gesundheit.'); return; }
+    this.bag.potions--;
+    this.player.heal(ITEMS.potion.heal ?? 45);
+    this.potionCd = 1.0;
+    this.vm.play('eat', 0.9);
+    sfx.drink();
+    const e = this.player.pos;
+    this.entities.burst(e.x, e.y + 1, e.z, 0xff5a7a, 16, 2, 0.06, 0.8, -2);
+    this.ui.markHotbar();
+    if (this.slot === 2 && this.bag.potions <= 0) this.vm.setItem(null);
   }
-  consumeFood(slot: number) {
-    const s = this.inv.slots[slot];
-    if (!s) return false;
-    const d = ITEMS[s.item];
-    if (d.kind !== 'food') return false;
-    if (!d.heal && this.player.food >= 99) { this.ui.toast('Du bist satt.'); return false; }
-    if (d.food) this.player.feed(d.food);
-    if (d.heal) this.player.heal(d.heal);
-    s.n--;
-    if (s.n <= 0) this.inv.slots[slot] = null;
-    this.inv.onChange?.();
-    sfx.eat();
-    this.ui.toast(`${d.name} gegessen${d.food ? ` (+${d.food} Food)` : ''}${d.heal ? ` (+${d.heal} HP)` : ''}`);
-    if (slot === this.inv.selected) this.vm.setItem(this.inv.current?.item ?? null);
-    return true;
+
+  // ------------------------------------------------------------ story
+  get stepDef() { return STEPS[this.step]; }
+  npcHasStory(id: string) { return !!storyLine(id, STEPS[this.step]?.id ?? '') && STEPS[this.step]?.npc === id; }
+  storyFor(npc: Npc): Line | null {
+    const s = STEPS[this.step];
+    const l = storyLine(npc.id, s?.id ?? '');
+    return l && (s.npc === npc.id || s.id === 'done') ? l : null;
   }
-  summonWeather(w: Weather | 'auto') {
-    if (w === 'auto') { this.sky.setWeather(this.sky.weather, true); this.settings.weatherMode = 'auto'; }
-    else { this.sky.setWeather(w, false); this.settings.weatherMode = w; }
-    saveSettings(this.settings);
-    const c = this.town.landmarks.shrine;
-    this.entities.burst(c[0] + 0.5, c[1] + 1.8, c[2] + 0.5, 0x8fe8ff, 60, 6, 0.1, 1.4, 2);
-    this.sky.flash = 0.8;
-    sfx.quest();
-    if (this.net.online && w !== 'auto') this.net.send({ t: 'weather', w });
-  }
-  pickup(item: string, n: number) {
-    if (item === 'coin') { this.inv.coins += n; sfx.coin(); return; }
-    const left = this.inv.add(item, n);
-    if (left > 0) { this.ui.toast('Inventar voll!'); return; }
-    sfx.coin();
-    this.ui.toast(`+${n} ${ITEMS[item].name}`);
-    for (const q of QUESTS) if (q.type === 'deliver' && q.item === item && this.quests.state[q.id]?.status === 'active' && this.inv.count(item) >= q.count && this.inv.count(item) - n < q.count) {
-      this.ui.toast(`✔ ${q.title} – bring es zu ${this.npcName(q.giver)}`, 'quest');
-      sfx.quest();
+  storyAction(line: Line) {
+    if (line.action === 'give_pistol') {
+      this.bag.pistol = true;
+      this.bag.ammo += 14;
+      this.bag.mag = 7;
+      this.ui.showItemBanner('pistol');
+      this.advance();
+    } else if (line.action === 'give_potions') {
+      this.bag.potions += 3;
+      this.ui.toast('+3 Heiltränke', 'quest');
+      this.advance();
+    } else if (line.action === 'advance') {
+      if (STEPS[this.step].id === 'return') { this.bag.coins += 100; sfx.victory(); }
+      this.advance();
     }
+    this.ui.markHotbar();
   }
-  pickupMinis(item: string, n: number) {
-    this.inv.addMinis(item, n);
-    sfx.coin();
-    this.miniToast += n;
-    clearTimeout(this.miniToastT);
-    this.miniToastT = window.setTimeout(() => { this.ui.toast(`+${this.miniToast} Mini-Voxel ${ITEMS[item].name}${this.inv.minis[item] ? ` (${this.inv.minis[item]}/64 bis zum nächsten Block)` : ''}`); this.miniToast = 0; }, 350);
+  advance() {
+    if (this.step >= STEPS.length - 1) return;
+    this.step++;
+    const s = STEPS[this.step];
+    sfx.quest();
+    this.ui.toast(`Neues Ziel: ${s.title}`, 'quest');
+    this.ui.flashObjective();
+    this.saveGame();
   }
-  private miniToast = 0;
-  private miniToastT = 0;
-  onOozeKilled(o: Ooze) {
-    if (o.inTown) this.quests.progress('kill_town', 1);
-    else this.quests.progress('kill_wild', 1);
+  /** world position of the current quest target (for marker + minimap) */
+  questTarget(out: THREE.Vector3): THREE.Vector3 | null {
+    const s = STEPS[this.step];
+    if (!s) return null;
+    const lm = this.world.def.landmarks;
+    if (s.target === 'npc') { const n = this.entities.npcs.find((n) => n.id === s.npc); return n ? out.copy(n.pos) : null; }
+    const map: Record<string, string> = { to_ruins: 'ruins', find_key: 'ruins', enter_catacombs: 'gateA', crystal_key: 'crypt', to_vault: 'vault', find_seal: 'vault', boss: 'arena' };
+    if (s.id === 'find_key') { const c = this.world.def.chests.find((c) => c.id === 'ruin_chest')!; return out.set(c.x, c.y, c.z); }
+    if (s.id === 'crystal_key') { const c = this.world.def.chests.find((c) => c.id === 'l1_south')!; return out.set(c.x, c.y, c.z); }
+    if (s.id === 'find_seal') { const c = this.world.def.chests.find((c) => c.id === 'l2_seal')!; return out.set(c.x, c.y, c.z); }
+    const k = map[s.id];
+    if (k && lm[k]) return out.fromArray(lm[k]);
+    return null;
+  }
+  private storyTick(dt: number) {
+    this.stepT += dt;
+    if (this.stepT < 0.25) return;
+    this.stepT = 0;
+    const s = STEPS[this.step];
+    const p = this.player.pos;
+    const lm = this.world.def.landmarks;
+    if (s.id === 'to_ruins' && Math.hypot(p.x - lm.ruins[0], p.z - lm.ruins[2]) < 20) { this.advance(); this.ui.showAreaTitle('Ruinen von Altfels'); }
+    if (s.id === 'to_vault' && p.y < lm.vault[1] + 3 && Math.hypot(p.x - lm.vault[0], p.z - lm.vault[2]) < 16) { this.advance(); this.checkpoint.set(lm.vault[0], lm.vault[1], lm.vault[2]); }
+    // checkpoints
+    if (s.id === 'crystal_key' || s.id === 'enter_catacombs') if (this.openedDoors.has('gate_a') && p.y < -3 && this.checkpoint.y > 0) this.checkpoint.fromArray(lm.gateA).x += 2;
+    // portal back to town
+    if (this.portal && this.portal.visible && p.distanceTo(this.portal.position) < 1.6) this.teleportHome();
+  }
+  onEnemyKilled(_e: Enemy) { this.kills++; }
+  onBlocked() { this.entities.burst(this.player.pos.x - Math.sin(this.player.yaw) * 0.8, this.player.pos.y + 1.3, this.player.pos.z - Math.cos(this.player.yaw) * 0.8, 0xffe7a0, 10, 3, 0.05, 0.3); }
+  shakeCam(s: number) { this.camShake = Math.max(this.camShake, s); }
+  onBossAwake() {
+    sfx.roar();
+    this.ui.showBossBar(true);
+    this.ui.showAreaTitle('Der Wächter der Tiefe', 'boss');
+    const lm = this.world.def.landmarks.arena;
+    this.checkpoint.set(lm[0] - 14, lm[1], lm[2]);
+  }
+  onBossDefeated() {
+    this.ui.toast('Der Wächter der Tiefe wankt …', 'quest');
+    sfx.roar();
+  }
+  onBossGone() {
+    this.bossDefeated = true;
+    this.ui.showBossBar(false);
+    sfx.victory();
+    this.bag.coins += 250;
+    this.bag.potions += 2;
+    if (STEPS[this.step].id === 'boss') this.advance();
+    this.spawnPortal();
+    this.ui.showVictory({ time: this.playTime, kills: this.kills, coins: 250 });
+    this.saveGame();
+  }
+  private spawnPortal() {
+    if (this.portal) return;
+    const a = this.world.def.landmarks.arena;
+    const geo = new THREE.TorusGeometry(1.3, 0.18, 6, 20);
+    const portal = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: new THREE.Color(0.8, 1.8, 3) }));
+    const inner = new THREE.Mesh(new THREE.CircleGeometry(1.15, 20), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.4, 0.9, 2.2), transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false }));
+    portal.add(inner);
+    portal.position.set(a[0], a[1] + 1.6, a[2]);
+    portal.rotation.y = Math.PI / 2;
+    this.portal = portal;
+    this.scene.add(portal);
+  }
+  private teleportHome() {
+    const s = this.world.def.landmarks.plaza ?? this.world.def.landmarks.spawn;
+    this.player.pos.set(s[0], s[1] + 0.2, s[2]);
+    this.player.vel.set(0, 0, 0);
+    this.checkpoint.copy(this.player.pos);
+    sfx.quest();
+    this.ui.fade();
+    this.ui.toast('Zurück in Brisenhafen!', 'quest');
+  }
+  respawnAtCheckpoint() {
+    this.player.pos.copy(this.checkpoint);
+    this.player.vel.set(0, 0, 0);
   }
   onDeath() {
-    const lost = Math.floor(this.inv.coins * 0.2);
-    this.inv.coins -= lost;
-    this.ui.toast(`Du wurdest besiegt! (−${lost} Münzen) – Erwacht am Marktplatz.`, 'quest');
-    this.player.pos.set(3.5, F0, 6.5);
-    this.player.vel.set(0, 0, 0);
-    this.player.hp = this.player.maxHp;
-    this.player.food = Math.max(this.player.food, 60);
+    this.deadT = 2.4;
+    this.ui.showDeath(true);
+    this.input.exitLock();
+  }
+  private revive() {
+    const p = this.player;
+    p.dead = false;
+    p.hp = p.maxHp;
+    p.stamina = 100;
+    this.respawnAtCheckpoint();
+    const lost = Math.floor(this.bag.coins * 0.1);
+    this.bag.coins -= lost;
+    // the boss regains his strength
+    const b = this.entities.boss;
+    if (b && b.state !== 'dead' && b.state !== 'dying' && b.state !== 'sleep') {
+      b.hp = b.maxHp; b.phase2 = false; b.state = 'sleep'; b.stateT = 0;
+      const a = this.world.def.monsters.find((m) => m.kind === 'boss')!;
+      b.pos.set(a.x, a.y, a.z);
+      this.ui.showBossBar(false);
+    }
+    this.ui.showDeath(false);
+    this.ui.toast(`Du erwachst erneut … (−${lost} Münzen)`);
+    this.resumeControls();
   }
 
   // ------------------------------------------------------------ interaction per frame
   private handleActions(dt: number) {
     const inp = this.input;
     const p = this.player;
-    const eye = p.eyePos;
+    const eye = _v2.copy(p.eyePos);
     const dir = p.lookDir();
+    const en = this.entities;
     this.attackCd -= dt;
-    this.useCd -= dt;
+    this.comboT -= dt;
+    this.potionCd -= dt;
 
-    for (let i = 0; i < 9; i++) if (inp.consume('Digit' + (i + 1))) this.selectSlot(i);
-    if (inp.consume('KeyI') || inp.consume('Tab')) { this.ui.openInventory(); return; }
-    if (inp.consume('KeyJ') || inp.consume('KeyQ')) { this.ui.openJournal(); return; }
+    for (let i = 0; i < 3; i++) if (inp.consume('Digit' + (i + 1))) this.selectSlot(i);
+    if (inp.consume('KeyJ') || inp.consume('Tab')) { this.ui.openJournal(); return; }
     if (inp.consume('KeyP')) { this.ui.openPause(); return; }
-    if (inp.consume('KeyB')) this.toggleBuildMode();
     if (inp.consume('KeyT') || inp.consume('Enter')) { this.ui.openChat(); return; }
+    if (inp.consume('KeyM')) this.ui.toggleBigMap();
+    if (inp.consume('KeyH')) this.drinkPotion();
+    if (inp.consume('KeyQ') || inp.consume('ControlLeft') || inp.consume('Dodge')) p.dodge();
 
-    const cur = this.inv.current;
-    const def = cur ? ITEMS[cur.item] : null;
-    this.vm.setItem(cur?.item ?? null);
+    const item = this.slotItem();
+    this.vm.setItem(item);
 
-    // targets
-    const oozeHit = this.entities.raycastOoze(eye, dir, def?.kind === 'gun' ? 60 : 3.2);
-    const npc = this.entities.nearestNpc(eye, 3.6, dir);
+    // ---------------- interaction targets
+    const npc = en.nearestNpc(eye, 3.6, dir);
     const chest = npc ? null : this.chestInReach(eye, dir);
-    const hit = this.world.raycast(eye, dir, 5.5);
-    this.updateSelection(hit, def?.kind === 'block' && !ITEMS[cur!.item].block ? null : hit);
-    this.ui.setCrosshair(oozeHit ? 'enemy' : npc || chest ? 'npc' : hit ? 'block' : '');
-    this.ui.setPrompt(npc ? `Sprechen mit ${npc.info.name}` : chest ? 'Truhe öffnen' : null);
-    if (npc && inp.consume('KeyE')) { this.ui.openDialog(npc); return; }
-    if (chest && inp.consume('KeyE')) { this.openChest(chest); return; }
+    const door = npc || chest ? null : this.doorInReach();
+    let prompt: string | null = null;
+    if (npc) prompt = `Sprechen mit ${npc.info.name}`;
+    else if (chest) prompt = 'Truhe öffnen';
+    else if (door) prompt = this.hasKey(door.def.key) ? `${door.def.label} öffnen (${ITEMS[door.def.key].name})` : `${door.def.label} – verschlossen`;
+    this.ui.setPrompt(prompt);
+    const enemyHit = en.rayHit(eye, dir, item === 'pistol' ? 60 : 3.2);
+    this.ui.setCrosshair(enemyHit ? 'enemy' : prompt ? 'npc' : '');
+    if (inp.consume('KeyE')) {
+      if (npc) { this.ui.openDialog(npc); return; }
+      if (chest) { this.openChest(chest.id); return; }
+      if (door) {
+        if (this.hasKey(door.def.key)) this.openDoor(door.def.id);
+        else { this.ui.toast(`Verschlossen. Benötigt: ${ITEMS[door.def.key].name}`); sfx.empty(); }
+      }
+    }
 
-    // reload
-    if (def?.kind === 'gun' && (inp.consume('KeyR') || (inp.consume('Mouse2') && this.inv.pistolMag < 7))) this.startReload();
+    // ---------------- block (sword + right mouse / 🛡)
+    p.blocking = item === 'sword' && (inp.useHeld || inp.keys.has('KeyF')) && p.stamina > 1 && !p.dead;
+    this.vm.blockHold += ((p.blocking ? 1 : 0) - this.vm.blockHold) * Math.min(1, dt * 14);
+
+    // ---------------- pending melee hit (applied mid-swing)
+    if (this.pendingHit > 0) {
+      this.pendingHit -= dt;
+      if (this.pendingHit <= 0) {
+        const hits = en.meleeHit(eye, dir, 2.6, this.pendingDmg);
+        if (hits) { this.shakeCam(0.12); this.ui.hitMarker(); }
+      }
+    }
+
+    // ---------------- reload
+    if (item === 'pistol' && inp.consume('KeyR')) this.startReload();
     if (this.reloadT > 0) {
       this.reloadT -= dt;
       if (this.reloadT <= 0) {
-        const k = Math.min(7 - this.inv.pistolMag, this.inv.count('ammo'));
-        this.inv.remove('ammo', k);
-        this.inv.pistolMag += k;
+        const k = Math.min(7 - this.bag.mag, this.bag.ammo);
+        this.bag.ammo -= k;
+        this.bag.mag += k;
         this.ui.markHotbar();
       }
     }
 
-    // ---------------- attack / mine
-    const attackPress = inp.consume('Mouse0');
-    let mining = false;
-    if (def?.kind === 'gun') {
-      if ((attackPress || inp.attackHeld) && this.attackCd <= 0 && this.reloadT <= 0) {
-        if (this.inv.pistolMag > 0) {
-          this.attackCd = 0.3;
-          this.inv.pistolMag--;
-          this.ui.markHotbar();
-          this.vm.play('shoot', 0.3);
-          this.actFlag = 1;
-          sfx.shoot();
-          this.muzzle = 0.08;
-          const blockDist = hit ? hit.dist : 60;
-          if (oozeHit && oozeHit.dist < blockDist) this.entities.damageOoze(oozeHit.ooze, 16, dir.clone().setY(0).normalize());
-          else if (hit) {
-            const hp = eye.clone().addScaledVector(dir, hit.dist);
-            this.entities.burst(hp.x, hp.y, hp.z, BLOCKS[hit.id].map, 8, 2.5, 0.06, 0.5);
-          }
-        } else if (attackPress) {
-          sfx.empty();
-          if (this.inv.count('ammo') > 0) this.startReload();
-          else this.ui.toast('Keine Munition! Kaufe welche bei Gustav.');
-        }
-      }
-    } else {
-      const isMelee = def?.kind === 'melee';
-      if (oozeHit && (attackPress || inp.attackHeld) && this.attackCd <= 0) {
-        this.attackCd = isMelee ? 0.38 : 0.5;
-        this.vm.play('swing', isMelee ? 0.36 : 0.32);
-        this.actFlag = 1;
-        sfx.swing();
-        const dmg = isMelee ? 10 + Math.floor(Math.random() * 5) : def?.kind === 'pick' || def?.kind === 'axe' ? 6 : 3;
-        setTimeout(() => this.entities.damageOoze(oozeHit.ooze, dmg, dir.clone().setY(0).normalize()), 90);
-      } else if (isMelee && attackPress && this.attackCd <= 0) {
-        this.attackCd = 0.38;
-        this.vm.play('swing', 0.36);
-        this.actFlag = 1;
-        sfx.swing();
-      } else if (!isMelee && inp.attackHeld && hit && !oozeHit) {
-        mining = true;
-        const bd = BLOCKS[hit.id];
-        const mini = this.buildMode === 'mini' && !hit.model;
-        const key = mini ? `m${hit.mx},${hit.my},${hit.mz}` : `b${hit.x},${hit.y},${hit.z}`;
-        if (key !== this.mineKey) { this.mineKey = key; this.mineProg = 0; }
-        let mult = 1;
-        if (def?.kind === 'pick') mult = bd.tool === 'pick' ? 0.28 : 0.6;
-        else if (def?.kind === 'axe') mult = bd.tool === 'axe' ? 0.25 : 0.7;
-        else mult = bd.tool === 'pick' ? 2.8 : 1.1;
-        const time = Math.max(mini ? 0.07 : 0.12, bd.hardness * mult * (mini ? 0.16 : 1));
-        this.mineProg += dt / time;
-        this.digSoundT -= dt;
-        if (this.digSoundT <= 0) {
-          this.digSoundT = 0.25;
-          sfx.dig(bd.tool === 'pick');
-          const hp = eye.clone().addScaledVector(dir, hit.dist - 0.02);
-          this.entities.burst(hp.x, hp.y, hp.z, bd.map, 3, 1.5, 0.05, 0.4);
-          this.actFlag = 1;
-        }
-        if (!this.vm.anim || this.vm.anim === 'equip') this.vm.play('mine', 0.32);
-        if (this.mineProg >= 1 && bd.hardness < 1000) {
-          if (mini) this.breakMini(hit.mx, hit.my, hit.mz, hit.id);
-          else this.breakBlock(hit.x, hit.y, hit.z);
-        }
-      }
-    }
-    this.vm.mining = mining;
-    if (!mining) this.mineProg = 0;
-    this.ui.setMine(mining ? Math.min(1, this.mineProg) : 0);
-
-    // ---------------- use / place
-    const usePress = inp.consume('Mouse2');
-    if ((usePress || (inp.useHeld && this.useCd <= 0)) && def && this.useCd <= 0) {
-      if (def.kind === 'food') {
-        if (this.consumeFood(this.inv.selected)) { this.vm.play('eat', 0.9); this.useCd = 0.9; }
-        else this.useCd = 0.4;
-      } else if (def.kind === 'block' && hit) this.place(def.id, def.block!, hit);
-    }
-  }
-
-  private place(item: string, block: number, hit: RayHit) {
-    const p = this.player;
-    const isModel = !!BLOCKS[block].model;
-    const overlaps = (x0: number, y0: number, z0: number, s: number) =>
-      BLOCKS[block].solid && x0 + s > p.pos.x - p.hw && x0 < p.pos.x + p.hw && y0 + s > p.pos.y && y0 < p.pos.y + p.h && z0 + s > p.pos.z - p.hw && z0 < p.pos.z + p.hw;
-    if (this.buildMode === 'mini' && !isModel && !hit.model) {
-      const mx = hit.mx + hit.nx, my = hit.my + hit.ny, mz = hit.mz + hit.nz;
-      const tgt = this.world.getMini(mx, my, mz);
-      if ((tgt !== B.AIR && tgt !== B.WATER && tgt !== B.TALLGRASS && tgt !== B.DRYGRASS) || this.world.modelAt(mx >> 2, my >> 2, mz >> 2)) return;
-      if (overlaps(mx / 4, my / 4, mz / 4, 0.25)) return;
-      if (!this.inv.takeMini(item)) return;
-      this.world.setMini(mx, my, mz, block);
-      this.vm.play('place', 0.16);
-      sfx.place();
-      this.useCd = 0.09;
+    const attack = inp.consume('Mouse0') || (inp.attackHeld && item === 'pistol');
+    const use = inp.consume('Mouse2');
+    if (p.dead) return;
+    if (item === 'sword' && attack && this.attackCd <= 0 && !p.blocking) {
+      if (!p.useStamina(8)) { this.ui.toast('Zu erschöpft!'); return; }
+      this.combo = this.comboT > 0 ? (this.combo + 1) % 3 : 0;
+      const anim = (['swing', 'swing2', 'swing3'] as const)[this.combo];
+      const dur = [0.34, 0.34, 0.5][this.combo];
+      this.vm.play(anim, dur);
+      this.attackCd = dur * 0.82;
+      this.comboT = dur + 0.45;
+      this.pendingHit = dur * 0.35;
+      this.pendingDmg = [12, 14, 24][this.combo] + Math.floor(Math.random() * 4);
+      sfx.swing();
       this.actFlag = 1;
-      if (REPAIR_BLOCKS.has(block)) this.quests.progress('repair', 1 / 64, (q) => Math.hypot(mx / 4 - q.extra!.x!, mz / 4 - q.extra!.z!) <= q.extra!.r!);
-      this.vm.setItem(this.inv.current?.item ?? null);
-      return;
-    }
-    // whole block: next to the hit face (cell based)
-    let x = hit.x, y = hit.y, z = hit.z;
-    if (hit.model || ((hit.mx + hit.nx) >> 2 !== hit.x || (hit.my + hit.ny) >> 2 !== hit.y || (hit.mz + hit.nz) >> 2 !== hit.z)) { x += hit.nx; y += hit.ny; z += hit.nz; }
-    else { x += hit.nx; y += hit.ny; z += hit.nz; }
-    const occupied = this.world.modelAt(x, y, z) || this.cellHasSolid(x, y, z);
-    if (occupied || !(hit.nx || hit.ny || hit.nz) || overlaps(x, y, z, 1)) return;
-    this.world.setBlock(x, y, z, block);
-    this.inv.consumeSelected();
-    this.vm.play('place', 0.2);
-    sfx.place();
-    this.useCd = 0.22;
-    this.actFlag = 1;
-    if (block === B.LANTERN || block === B.TORCH || block === B.CANDLE) this.quests.progress('place_light', 1);
-    if (REPAIR_BLOCKS.has(block)) this.quests.progress('repair', 1, (q) => Math.hypot(x - q.extra!.x!, z - q.extra!.z!) <= q.extra!.r!);
-    this.vm.setItem(this.inv.current?.item ?? null);
-  }
-  private cellHasSolid(x: number, y: number, z: number) {
-    for (let i = 0; i < 64; i++) {
-      const m = this.world.getMini(x * 4 + (i & 3), y * 4 + (i >> 4), z * 4 + ((i >> 2) & 3));
-      if (m !== B.AIR && m !== B.WATER && m !== B.TALLGRASS && m !== B.DRYGRASS) return true;
-    }
-    return false;
-  }
-
-  toggleBuildMode() {
-    this.buildMode = this.buildMode === 'mini' ? 'block' : 'mini';
-    this.ui.toast(this.buildMode === 'mini' ? '🔹 Bau-Modus: Mini-Voxel (0,25)' : '🔷 Bau-Modus: Ganzer Block (4×4×4)');
-    this.ui.markHotbar();
-    sfx.click();
+    } else if (item === 'pistol' && attack && this.attackCd <= 0 && this.reloadT <= 0) {
+      if (this.bag.mag > 0) {
+        this.attackCd = 0.32;
+        this.bag.mag--;
+        this.ui.markHotbar();
+        this.vm.play('shoot', 0.3);
+        this.actFlag = 1;
+        sfx.shoot();
+        this.muzzle = 0.08;
+        this.shakeCam(0.06);
+        const wd = this.world.raycast(eye, dir, 60);
+        const blockDist = wd < 0 ? 60 : wd;
+        if (enemyHit && enemyHit.dist < blockDist) {
+          if (enemyHit.boss) en.damageBoss(18);
+          else if (enemyHit.enemy) en.damageEnemy(enemyHit.enemy, 18, dir.x, dir.z);
+          this.ui.hitMarker();
+        } else if (wd >= 0) {
+          _v.copy(eye).addScaledVector(dir, wd - 0.02);
+          en.burst(_v.x, _v.y, _v.z, 0xb0a890, 8, 2.5, 0.05, 0.5);
+        }
+        if (this.bag.mag === 0 && this.bag.ammo > 0) this.startReload();
+      } else if (inp.pressed.size >= 0 && attack) {
+        sfx.empty();
+        if (this.bag.ammo > 0) this.startReload();
+        else if (this.attackCd <= 0) { this.ui.toast('Keine Munition! Gustav verkauft welche.'); this.attackCd = 0.6; }
+      }
+    } else if (item === 'potion' && (attack || use)) this.drinkPotion();
   }
 
   private startReload() {
-    if (this.reloadT > 0 || this.inv.pistolMag >= 7) return;
-    if (this.inv.count('ammo') <= 0) { this.ui.toast('Keine Munition!'); return; }
+    if (this.reloadT > 0 || this.bag.mag >= 7) return;
+    if (this.bag.ammo <= 0) { this.ui.toast('Keine Munition!'); return; }
     this.reloadT = 1.3;
     this.vm.play('reload', 1.3);
     sfx.reload();
   }
+  get reloading() { return this.reloadT > 0; }
 
-  /** item that a material drops as mini-voxel pieces */
-  private dropItemFor(id: number): string | null {
-    let d = BLOCKS[id]?.drop;
-    if (!d || d === 'apple?') return null;
-    if (!ITEMS[d] || ITEMS[d].kind !== 'block') return ITEMS[d] ? d : null;
-    return d;
-  }
-
-  private clearGrassAbove(mx: number, my: number, mz: number) {
-    for (let y = my + 1; y < my + 5; y++) {
-      const m = this.world.getMini(mx, y, mz);
-      if (m !== B.TALLGRASS && m !== B.DRYGRASS) break;
-      this.world.setMini(mx, y, mz, B.AIR);
-    }
-  }
-  private breakMini(mx: number, my: number, mz: number, id: number) {
-    this.world.setMini(mx, my, mz, B.AIR);
-    this.clearGrassAbove(mx, my, mz);
-    this.mineProg = 0;
-    this.mineKey = '';
-    sfx.dig(true);
-    const c = BLOCKS[id].map;
-    this.entities.burst(mx / 4 + 0.125, my / 4 + 0.125, mz / 4 + 0.125, c, 6, 1.8, 0.05, 0.5);
-    const item = this.dropItemFor(id);
-    if (item && ITEMS[item].kind === 'block') this.entities.spawnMiniDrop(item, 1, c, mx / 4 + 0.125, my / 4 + 0.125, mz / 4 + 0.125);
-    this.vm.play('mine', 0.2);
-  }
-
-  private breakBlock(x: number, y: number, z: number) {
-    const model = this.world.modelAt(x, y, z);
-    // count materials in the cell
-    const counts = new Map<number, number>();
-    if (!model) for (let i = 0; i < 64; i++) {
-      const m = this.world.getMini(x * 4 + (i & 3), y * 4 + (i >> 4), z * 4 + ((i >> 2) & 3));
-      if (m && m !== B.WATER) counts.set(m, (counts.get(m) ?? 0) + 1);
-    }
-    for (const id of counts.keys()) if (BLOCKS[id].hardness >= 1000) return;
-    this.world.setBlock(x, y, z, B.AIR);
-    for (let i = 0; i < 16; i++) this.clearGrassAbove(x * 4 + (i & 3), y * 4 + 3, z * 4 + (i >> 2));
-    const above = this.world.modelAt(x, y + 1, z);
-    if ([B.FLOWER_RED, B.FLOWER_YELLOW, B.TUFT, B.TORCH, B.LANTERN, B.CANDLE, B.FLOWERPOT].includes(above)) this.breakBlock(x, y + 1, z);
-    this.mineProg = 0;
-    this.mineKey = '';
-    sfx.breakBlock();
-    if (model) {
-      this.entities.burst(x + 0.5, y + 0.4, z + 0.5, BLOCKS[model].map, 18, 2.5, 0.07, 0.8);
-      const d = BLOCKS[model].drop;
-      if (d && ITEMS[d]) this.entities.spawnDrop(d, 1, x + 0.5, y + 0.5, z + 0.5);
-      return;
-    }
-    for (const [id, n] of counts) {
-      const c = BLOCKS[id].map;
-      this.entities.burst(x + 0.5, y + 0.5, z + 0.5, c, Math.ceil(n / 3), 3.2, 0.08, 0.9);
-      if (BLOCKS[id].drop === 'apple?' && Math.random() < 0.15 * (n / 64)) this.entities.spawnDrop('apple', 1, x + 0.5, y + 0.5, z + 0.5);
-      const item = this.dropItemFor(id);
-      if (!item) continue;
-      if (ITEMS[item].kind !== 'block') { this.entities.spawnDrop(item, 1, x + 0.5, y + 0.5, z + 0.5); continue; }
-      // physical mini-voxel drops that carry the broken pieces
-      const pieces = Math.min(6, Math.max(1, Math.round(n / 11)));
-      let left = n;
-      for (let k = 0; k < pieces; k++) {
-        const share = k === pieces - 1 ? left : Math.floor(n / pieces);
-        left -= share;
-        this.entities.spawnMiniDrop(item, share, c, x + 0.3 + Math.random() * 0.4, y + 0.4 + Math.random() * 0.3, z + 0.3 + Math.random() * 0.4);
-      }
-    }
-  }
-
-  private updateSelection(hit: RayHit | null, show: RayHit | null) {
-    const sel = this.selection;
-    const h = show ?? hit;
-    if (!h) { sel.visible = false; return; }
-    sel.visible = true;
-    if (this.buildMode === 'mini' && !h.model) {
-      sel.scale.setScalar(0.25 + 0.006);
-      sel.position.set(h.mx / 4 + 0.125, h.my / 4 + 0.125, h.mz / 4 + 0.125);
-    } else {
-      sel.scale.setScalar(1.006);
-      sel.position.set(h.x + 0.5, h.y + 0.5, h.z + 0.5);
-    }
-  }
-
-  // ------------------------------------------------------------ chests
   private chestInReach(eye: THREE.Vector3, dir: THREE.Vector3) {
-    let best: { id: string; x: number; y: number; z: number } | null = null, bd = 2.8;
-    for (const c of this.chests) {
-      const v = new THREE.Vector3(c.x - eye.x, c.y + 0.35 - eye.y, c.z - eye.z);
-      const d = v.length();
-      if (d > bd || v.normalize().dot(dir) < 0.8) continue;
+    let best: { id: string } | null = null, bd = 2.8;
+    for (const c of this.entities.chests) {
+      if (c.opened) continue;
+      _v.set(c.x - eye.x, c.y + 0.4 - eye.y, c.z - eye.z);
+      const d = _v.length();
+      if (d > bd || _v.multiplyScalar(1 / d).dot(dir) < 0.6) continue;
       bd = d;
       best = c;
     }
     return best;
   }
-  private openChest(c: { id: string; x: number; y: number; z: number }) {
-    if (this.openedChests.has(c.id)) { this.ui.toast('Die Truhe ist leer.'); return; }
-    this.openedChests.add(c.id);
-    const loot: [string, number][] = [['coin', 8 + Math.floor(Math.random() * 12)], [['bread', 'apple', 'potion', 'ammo', 'candle'][Math.floor(Math.random() * 5)], 2]];
-    for (const [it, n] of loot) this.entities.spawnDrop(it, n, c.x, c.y + 0.8, c.z);
-    this.entities.burst(c.x, c.y + 0.7, c.z, 0xffd23a, 24, 3, 0.06, 0.8, 6);
+  private doorInReach() {
+    const p = this.player.pos;
+    for (const d of this.entities.doors) {
+      if (d.open) continue;
+      if (Math.abs(d.def.y - p.y) < 2.5 && Math.hypot(d.def.x - p.x, d.def.z - p.z) < 3.2) return d;
+    }
+    return null;
+  }
+  openChest(id: string) {
+    const c = this.entities.chests.find((c) => c.id === id);
+    if (!c || c.opened) return;
+    c.opened = true;
+    this.openedChests.add(id);
+    this.entities.burst(c.x, c.y + 0.7, c.z, 0xffd23a, 30, 3, 0.06, 0.9, 6);
     sfx.quest();
-    this.ui.toast('Truhe geöffnet!');
+    for (const [it, n] of c.loot) this.pickup(it, n);
+    this.saveGame();
+  }
+  openDoor(id: string) {
+    if (this.openedDoors.has(id)) return;
+    this.openedDoors.add(id);
+    this.entities.openDoor(id);
+    sfx.door();
+    this.ui.toast('Das Tor öffnet sich …');
+    const s = STEPS[this.step];
+    if (id === 'gate_a' && s.id === 'enter_catacombs') { this.advance(); this.ui.showAreaTitle('Alte Katakomben'); }
+    if (id === 'gate_b') this.ui.showAreaTitle('Kristallgewölbe');
+    if (id === 'gate_c') { const v = this.world.def.doors.find((d) => d.id === 'gate_c')!; this.checkpoint.set(v.x - 2, v.y, v.z); }
+    this.saveGame();
   }
 
-  // ------------------------------------------------------------ multiplayer
+  // ------------------------------------------------------------ multiplayer (presence + chat)
   private setupNet() {
     const n = this.net;
     n.onStatus = (s) => this.ui.setNetStatus(s);
     n.makeWelcome = (id) => ({
-      t: 'welcome', you: id, seed: this.seedStr, mods: this.world.serializeMods(), time: this.sky.time, weather: this.sky.weather,
+      t: 'welcome', you: id, time: this.sky.time, weather: this.sky.weather,
       players: [{ id: 'host', name: this.playerName }, ...[...n.names].filter(([k]) => k !== id).map(([k, v]) => ({ id: k, name: v }))],
     });
     n.onMessage = (m, from) => this.onNet(m, from);
@@ -710,11 +734,9 @@ export class Game {
     localStorage.setItem('mvrpg-rooms', JSON.stringify([code, ...list.filter((c) => c !== code)].slice(0, 5)));
   }
   leaveMultiplayer() {
-    const wasClient = this.net.role === 'client';
     this.net.leave();
     this.removeAllAvatars();
     this.ui.setNetStatus('');
-    if (wasClient) location.href = location.pathname; // back to the own single-player world
   }
   sendChat(text: string) {
     text = text.trim().slice(0, 160);
@@ -727,7 +749,6 @@ export class Game {
     switch (m.t) {
       case 'welcome': this.enterNetWorld(m); break;
       case 'state': if (m.s.id !== this.net.myId) this.updateAvatar(m.s); break;
-      case 'edit': this.world.applyOp(m.op); break;
       case 'chat': this.ui.chatMessage(m.name, m.text); sfx.ui(); break;
       case 'join': this.ui.chatSystem(`👋 ${m.name} ist beigetreten`); sfx.quest(); break;
       case 'leave': this.ui.chatSystem(`${this.avatars.get(m.id)?.name ?? 'Ein Spieler'} hat die Welt verlassen`); this.removeAvatar(m.id); break;
@@ -735,17 +756,8 @@ export class Game {
     }
   }
   private enterNetWorld(w: Welcome) {
-    this.seedStr = w.seed;
-    this.entities.clearMonsters();
-    for (const d of this.entities.drops) this.entities.group.remove(d.mesh);
-    this.entities.drops = [];
-    this.createWorld();
-    this.world.loadMods(w.mods as never);
     this.sky.time = w.time;
     this.sky.setWeather(w.weather as Weather, false);
-    this.player.pos.set(3.5 + Math.random() * 2, F0, 6.5 + Math.random() * 2);
-    this.player.vel.set(0, 0, 0);
-    this.world.preload(this.player.pos.x, this.player.pos.z, Math.min(2, this.world.renderDistance));
     this.ui.toast(`Verbunden! Welt von ${w.players.find((p) => p.id === 'host')?.name ?? 'Host'}`, 'quest');
     this.ui.chatSystem(`Du bist in Raum ${this.net.code}. Spieler online: ${w.players.length + 1}`);
     if (this.state !== 'play') { this.ui.closeWindow(); this.play(); }
@@ -775,54 +787,96 @@ export class Game {
     if (this.netT > 0) return;
     this.netT = 1 / 12;
     const p = this.player;
-    this.net.send({ t: 'state', s: { id: this.net.myId, name: this.playerName, x: p.pos.x, y: p.pos.y, z: p.pos.z, yaw: p.yaw, pitch: p.pitch, item: this.inv.current?.item ?? '', speed: Math.hypot(p.vel.x, p.vel.z), act: this.actFlag, hp: p.hp, color: this.playerColor } });
+    this.net.send({ t: 'state', s: { id: this.net.myId, name: this.playerName, x: p.pos.x, y: p.pos.y, z: p.pos.z, yaw: p.yaw, pitch: p.pitch, item: this.slotItem() ?? '', speed: Math.hypot(p.vel.x, p.vel.z), act: this.actFlag, hp: p.hp, color: this.playerColor } });
     this.actFlag = 0;
   }
 
-  // ------------------------------------------------------------ quests (location / weather)
-  private questTick(dt: number) {
-    this.questT += dt;
-    const p = this.player.pos;
-    const outdoors = this.world.skyCell(Math.floor(p.x), Math.floor(p.y + 1.7), Math.floor(p.z)) >= 0.5;
-    for (const q of QUESTS) {
-      const s = this.quests.state[q.id];
-      if (!s || s.status !== 'active') continue;
-      if (q.type === 'weather') {
-        const want = q.extra!.weather;
-        const ok = outdoors && ((want === 'rain' && (this.sky.weather === 'rain' || this.sky.weather === 'storm') && this.sky.w.rain > 0.5) || (want === 'storm' && this.sky.weather === 'storm' && this.sky.w.rain > 1.1));
-        if (ok) this.quests.progress('weather', dt, (x) => x.id === q.id);
-      }
+  // ------------------------------------------------------------ atmosphere (sun, ambient, fog per area)
+  private updateAtmosphere(dt: number, px: number, py: number, pz: number) {
+    const sky = this.sky;
+    const a = areaAt(px, py, pz);
+    if (a !== this.area) {
+      const prev = this.area;
+      this.area = a;
+      if (prev && this.state === 'play' && a.id !== 'arena') this.ui.showAreaTitle(a.name);
     }
-    if (this.questT < 0.5) return;
-    this.questT = 0;
-    for (const q of QUESTS) {
-      const s = this.quests.state[q.id];
-      if (!s || s.status !== 'active') continue;
-      if (q.type === 'reach_y' && p.y >= q.extra!.y!) this.quests.progress('reach_y', 1);
-      if (q.type === 'reach_biome' && this.world.gen.biomeAt(Math.floor(p.x), Math.floor(p.z)) === q.extra!.biome) this.quests.progress('reach_biome', 1);
-      if (q.type === 'reach_pos' && Math.hypot(p.x - RUINS.x, p.z - RUINS.z) < q.extra!.r!) this.quests.progress('reach_pos', 1);
-    }
+    const under = a.under ? 1 : 0;
+    this.underK += (under - this.underK) * Math.min(1, dt * 2.5);
+    const u = this.underK;
+    V3.uUnder.value = u;
+    // sun / moon
+    const night = sky.night;
+    const sunCol = sky.isNight ? sky.moonColor : sky.sunColor;
+    this.sun.color.copy(sunCol);
+    this.sun.intensity = Math.PI * 1.25 * (1 - u);
+    this.sun.castShadow = this.renderer.shadowMap.enabled && u < 0.95 && Q[this.quality].shadow > 0;
+    // shadow camera follows the player (snapped to texels → no shimmering)
+    const ext = 36, ms = this.sun.shadow.mapSize.x || 1024;
+    const texel = (ext * 2) / ms;
+    const ld = sky.lightDir;
+    const sx = Math.round(px / texel) * texel, sz = Math.round(pz / texel) * texel;
+    this.sun.target.position.set(sx, py, sz);
+    this.sun.position.set(sx + ld.x * 100, py + Math.max(0.15, ld.y) * 100, sz + ld.z * 100);
+    this.sun.target.updateMatrixWorld();
+    // ambient (hemisphere): sky colour outside, cold/red tint underground
+    _c.copy(sky.ambColor).multiplyScalar(1.4);
+    _c2.setHex(a.fog).multiplyScalar(2.2 + a.amb).addScalar(0.1 * a.amb);
+    _c.lerp(_c2, u);
+    this.hemi.color.copy(_c);
+    this.hemi.groundColor.copy(_c).multiplyScalar(0.45);
+    this.hemi.intensity = Math.PI * (1 - u * 0.3) * (1 + (1 - night) * 0.1);
+    // god-ray / rim tints
+    V3.uRim.value.copy(_c).multiplyScalar(0.6);
+    // fog: weather fog outside, area fog in the forest / dungeons
+    const fogT = _c2.copy(sky.fogColor);
+    const tintK = a.id === 'forest' ? 0.55 : a.id === 'path' || a.id === 'town' ? 0.1 : 0.25;
+    _c.setHex(a.fog).multiplyScalar(0.25 + sky.daylight * 0.75);
+    fogT.lerp(_c, tintK);
+    if (u > 0) fogT.lerp(_c.setHex(a.fog), u);
+    const vd = this.world.viewDist;
+    const weatherNear = LU.uFogNear.value, weatherFar = LU.uFogFar.value;
+    let near = Math.min(a.fogNear, weatherNear), far = Math.min(a.fogFar, weatherFar, vd);
+    if (!a.under && a.id !== 'forest') { near = Math.min(weatherNear, vd * 0.45); far = Math.min(weatherFar, vd); }
+    if (this.player.headInWater) { near = 0; far = 14; fogT.setRGB(0.05, 0.22, 0.38); }
+    const k = Math.min(1, dt * 1.5);
+    this.fog.color.lerp(fogT, k);
+    this.fogNear += (near - this.fogNear) * k;
+    this.fogFar += (far - this.fogFar) * k;
+    this.fog.near = this.fogNear;
+    this.fog.far = this.fogFar;
+    LU.uFogColor.value.copy(this.fog.color);
+    LU.uFogNear.value = this.fogNear;
+    LU.uFogFar.value = this.fogFar;
+    this.renderer.setClearColor(this.fog.color);
+    // the sky dome is hidden underground
+    sky.group.visible = u < 0.99;
+    for (const z of this.world.zones.values()) if (u > 0.5 && z.group.visible && !z.hasUnder) z.group.visible = false;
   }
 
   // ------------------------------------------------------------ loop
   private loop = (now: number) => {
     requestAnimationFrame(this.loop);
     const t0 = performance.now();
-    const dt = Math.min(0.05, (now - this.last) / 1000);
+    const rawDt = (now - this.last) / 1000;
+    const dt = Math.min(0.05, rawDt);
     this.last = now;
     this.time += dt;
     LU.uTime.value = this.time;
+    this.camShake = Math.max(0, this.camShake - dt * 1.5, this.entities.shake * 0.8);
+    let px: number, py: number, pz: number;
 
     if (this.state === 'menu') {
       this.menuAngle += dt * 0.04;
-      const cx = 8, cz = 2;
-      this.camera.position.set(cx + Math.cos(this.menuAngle) * 34, 44, cz + Math.sin(this.menuAngle) * 34);
-      this.camera.lookAt(cx, 29, cz);
-      this.world.update(this.camera.position.x, this.camera.position.z, 6);
+      const cx = 6, cz = 2;
+      this.camera.position.set(cx + Math.cos(this.menuAngle) * 30, 24, cz + Math.sin(this.menuAngle) * 30);
+      this.camera.lookAt(cx, 9, cz);
+      px = cx; py = 9; pz = cz;
+      this.world.update(px, pz);
       this.sky.update(dt, this.camera);
       this.entities.update(dt, this.time);
       this.vm.setItem(null);
-    } else if (this.state === 'play') {
+    } else {
+      const p = this.player;
       this.input.update();
       const modal = this.ui.modalOpen;
       this.paused = (!!this.ui.windowOpen || this.ui.menuVisible) && !this.net.online;
@@ -834,48 +888,57 @@ export class Game {
           for (let i = 0; i < 9; i++) if (this.input.consume('Digit' + (i + 1))) this.ui.dialogKey(i);
           if (this.input.consume('KeyE') || this.input.consume('Space')) this.ui.skipType();
           if (this.input.consume('Escape')) this.ui.closeDialog();
-        } else if (this.input.consume('Escape') || this.input.consume('KeyI') || this.input.consume('Tab') || this.input.consume('KeyJ')) this.ui.closeWindow();
+        } else if (this.input.consume('Escape') || this.input.consume('Tab') || this.input.consume('KeyJ')) this.ui.closeWindow();
         this.input.moveX = this.input.moveZ = 0;
         this.input.jump = false;
         this.input.lookDX = this.input.lookDY = 0;
+        p.blocking = false;
         this.ui.setPrompt(null);
       }
       const ldx = this.input.lookDX, ldy = this.input.lookDY;
       if (!this.paused) {
-        this.player.update(dt);
-        this.questTick(dt);
+        p.update(dt);
+        this.storyTick(dt);
+        this.playTime += dt;
+        if (p.dead) { this.deadT -= dt; if (this.deadT <= 0) this.revive(); }
       }
-      this.world.update(this.player.pos.x, this.player.pos.z, IS_MOBILE ? 5 : 7);
-      const biome = this.world.gen.biomeAt(Math.floor(this.player.pos.x), Math.floor(this.player.pos.z));
-      this.sky.inColdBiome = biome === 'snow' || biome === 'mountain';
+      px = p.pos.x; py = p.pos.y; pz = p.pos.z;
+      this.world.update(px, pz);
       this.sky.update(this.paused ? 0 : dt, this.camera);
       if (!this.paused) this.entities.update(dt, this.time);
       this.netTick(dt);
-      const [sky, bl] = this.world.lightAt(this.player.pos.x, this.player.pos.y + 1, this.player.pos.z);
-      this.vm.update(dt, { bob: this.player.bob, speed: Math.hypot(this.player.vel.x, this.player.vel.z), lookDX: ldx, lookDY: ldy, sky, block: bl, time: this.time, sprint: this.player.sprinting });
-      // held light / muzzle flash
-      const held = this.inv.current?.item;
-      const holdsLight = held === 'lantern' || held === 'torch' || held === 'candle';
+      this.world.lightAt(px, py + 0.2, pz, _l);
+      const sky = _l[0] * (1 - this.underK);
+      this.vm.update(dt, { bob: p.bob, speed: Math.hypot(p.vel.x, p.vel.z), lookDX: ldx, lookDY: ldy, sky: Math.max(sky * (0.4 + this.sky.daylight * 0.6), 0.05), block: _l[1] + (this.muzzle > 0 ? 1 : 0), time: this.time, sprint: p.sprinting });
       this.muzzle = Math.max(0, this.muzzle - dt);
-      const e = this.player.eyePos;
-      LU.uPlayerLight.value.set(e.x, e.y, e.z, (holdsLight ? 1.0 : 0) + (this.muzzle > 0 ? 1.6 : 0));
-      const outdoors = this.world.skyCell(Math.floor(e.x), Math.floor(e.y), Math.floor(e.z)) > 0.5;
-      sfx.rain(outdoors ? Math.min(1, this.sky.w.rain) : this.sky.w.rain * 0.35);
+      if (this.portal) { this.portal.rotation.z += dt * 1.5; this.portal.visible = this.portal.position.distanceTo(p.pos) < 80; }
+      sfx.rain(sky > 0.5 ? Math.min(1, this.sky.w.rain) : this.sky.w.rain * 0.3 * (1 - this.underK));
       this.ui.updateHud(dt);
       this.saveT += dt;
       if (this.saveT > 20) { this.saveT = 0; this.saveGame(); }
+      this.autoQuality(dt);
     }
+    this.updateAtmosphere(dt, px, py, pz);
+    this.world.cullProps(px, pz, this.underK > 0.5);
+    // underground: short far plane (fog hides everything beyond anyway)
+    const far = this.underK > 0.5 ? this.fogFar + 6 : this.world.viewDist + 60;
+    if (Math.abs(this.camera.far - far) > 1) { this.camera.far = far; this.camera.updateProjectionMatrix(); }
+    // shadow map at ~30 Hz is plenty for a slowly moving sun
+    this.shadowFrame = (this.shadowFrame + 1) % 2;
+    this.renderer.shadowMap.needsUpdate = this.shadowFrame === 0 || this.camShake > 0;
     this.input.endFrame();
 
     // render
-    const tint = this.player?.headInWater ? new THREE.Color(0.55, 0.8, 1.1) : new THREE.Color(1, 1, 1);
-    if (this.player?.headInWater) { LU.uFogNear.value = 0; LU.uFogFar.value = 18; LU.uFogColor.value.setRGB(0.05, 0.22, 0.38); }
     const godF = this.settings.godRays === 0 ? 0 : this.settings.godRays === 1 ? 0.8 : 1.15;
-    this.pipeline.render(this.scene, this.camera, this.vm.scene, this.vm.camera, this.sky.lightDir, this.sky.rayStrength * godF, this.sky.rayColor, this.state === 'play' ? this.player.hurtFlash * 0.8 : 0, tint);
+    const rays = this.sky.rayStrength * godF * (1 - this.underK) * (this.area?.id === 'forest' ? 1.25 : 1);
+    this.renderer.info.reset();
+    this.pipeline.render(this.scene, this.camera, this.vm.scene, this.vm.camera, this.sky.lightDir, rays, this.sky.rayColor, this.state === 'play' ? this.player.hurtFlash * 0.8 : 0, _c.setRGB(1, 1, 1));
+    this.drawCalls = this.renderer.info.render.calls;
+    this.triangles = this.renderer.info.render.triangles;
 
     const ft = performance.now() - t0;
     this.frameMs = this.frameMs * 0.9 + ft * 0.1;
-    this.fpsAcc += dt;
+    this.fpsAcc += rawDt;
     this.fpsN++;
     if (this.fpsAcc > 0.5) { this.fps = this.fpsN / this.fpsAcc; this.fpsAcc = 0; this.fpsN = 0; }
   };

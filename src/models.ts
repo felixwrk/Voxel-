@@ -1,12 +1,12 @@
 import * as THREE from 'three';
-import { VoxelModel, C, EMISSIVE, noisy } from './voxelmodel';
+import { VoxelModel, C, EMISSIVE, noisy, buildGreedy, downsample } from './voxelmodel';
 import { hash3 } from './noise';
 
 // ---------------------------------------------------------------------------
 // Library of micro-voxel models (16 micro-voxels = 1 block unless noted).
 // ---------------------------------------------------------------------------
 
-type Factory = () => { m: VoxelModel; scale?: number; pivot?: [number, number, number] };
+type Factory = () => { m: VoxelModel; scale?: number; pivot?: [number, number, number]; greedy?: boolean };
 const F: Record<string, Factory> = {};
 
 // ------------------------------------------------------------ light sources
@@ -519,7 +519,7 @@ const geoCache = new Map<string, THREE.BufferGeometry>();
 const modelCache = new Map<string, VoxelModel>();
 
 export function hasModel(id: string) {
-  return id in F;
+  return id.replace('@lod', '') in F;
 }
 export function getVoxelModel(id: string): VoxelModel {
   let m = modelCache.get(id);
@@ -532,9 +532,17 @@ export function getVoxelModel(id: string): VoxelModel {
 export function getModelGeometry(id: string, scale = 1 / 16): THREE.BufferGeometry {
   const key = id + '@' + scale;
   let g = geoCache.get(key);
+  if (!g && id.endsWith('@lod')) {
+    // distant LOD: 4× coarser voxels (0.5 m for 1/8 models), greedy meshed
+    const f = F[id.slice(0, -4)]();
+    const sc = (f.scale ?? scale) * 4;
+    const pv = f.pivot ?? [f.m.sx / 2, 0, f.m.sz / 2];
+    g = buildGreedy(downsample(f.m, 4), sc, [pv[0] / 4, pv[1] / 4, pv[2] / 4]);
+    geoCache.set(key, g);
+  }
   if (!g) {
     const f = F[id]();
-    g = f.m.build(f.scale ?? scale, f.pivot);
+    g = f.greedy ? buildGreedy(f.m, f.scale ?? scale, f.pivot) : f.m.build(f.scale ?? scale, f.pivot);
     geoCache.set(key, g);
   }
   return g;

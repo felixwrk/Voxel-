@@ -1,84 +1,63 @@
-# ⚓ Brisenhafen – Mikro-Voxel 3D Action-RPG
+# ⚓ Brisenhafen – Der Wächter der Tiefe
 
-Ein First-Person-Voxel-RPG für den Browser (PC & Smartphone), gebaut mit **Vite + TypeScript + Three.js**.
-Alles besteht aus feinen Mikro-Voxeln (16 Sub-Voxel pro Block): die Hafenstadt mit begehbarem Laden, Taverne,
-Werkstatt, Wachturm und Wetterschrein, die Bewohner hinter ihren Tresen, Requisiten, Waffen, Ooze-Monster,
-Partikel und Lichtquellen.
+Ein First-Person-**Story-Action-RPG** aus Mikro-Voxeln für den Browser (PC & Smartphone),
+gebaut mit **Vite + TypeScript + Three.js**. Die gesamte Welt besteht aus **0,125-m-Mikro-Voxeln (8×8×8 pro Meter)** –
+Hafenstadt, alter Pfad mit Brücke, Düsterwald, Ruinen, Katakomben, Kristallgewölbe und die Arena des Bosses.
 
-**▶ Spielen:** https://felixwrk.github.io/Voxel-/  ·  **👥 Mehrspieler:** Hauptmenü → „Mehrspieler“ → „Welt hosten“ → Link teilen
+**▶ Spielen:** https://felixwrk.github.io/Voxel-/
 
-## Neu in Version 2.0
-
-- **Ganze Welt aus Mini-Voxeln** – jeder Block besteht aus 4×4×4 Mini-Voxeln (0,25 Einheiten). Gelände wird auf dem 0,25er-Raster geglättet (sanfte Hänge, Erdkanten, Küsten), Gras wächst als einzelne Mini-Voxel-Halme, Laub ist fluffig, Fenster haben echte Rahmen mit Sprossen und vertieften Scheiben.
-- **Voxel-Pipeline** – Chunks mit 16×16×16 Blöcken = 64×64×64 Mini-Voxeln als `Uint8Array` (einfarbige Chunks werden als ein Wert gespeichert), Face Culling + **Greedy Meshing** (gleiche Material-/Licht-/AO-Flächen werden verschmolzen), eine `BufferGeometry` pro Chunk und Pass, 3D-DDA-Raycasting auf Mini-Voxel-Ebene.
-- **Bau-Modus [B]** – einzelne Mini-Voxel meißeln/setzen oder ganze 4×4×4-Blöcke. Zerstörte Blöcke zerfallen in physikalische Mini-Voxel-Drops (64 Stück = 1 Block).
-- **Neu kalibrierte Ego-Waffen** in eigener Render-Ebene (kein Clipping): Schwertklinge, Spitzhackenspitze und Pistolenlauf zeigen zum Fadenkreuz; Atembewegung, Lauf-Sway, Rückstoß, Schlag- und Abbau-Animation.
-- **Neues HUD** – Live-3D-Porträt des eigenen Charakters (mit Waffe, Kopf-/Laufanimation, rot bei Schaden, grün bei Heilung) neben HP/Food, Quest-Tracker darunter, Kompass-Minimap rechts, Hotbar unten.
-- **Komplette Handy-Steuerung** – Stick (Vollausschlag = Sprint), Wischen zum Umsehen, Springen, Angreifen/Abbauen, Platzieren/Benutzen/Nachladen, Interagieren (leuchtet bei NPC/Truhe), Bau-Modus, Inventar, Quests, Chat, Pause; getestet bei 390×844 ohne Überlappungen.
-- **Kostenloser Mehrspieler** – WebRTC Peer-to-Peer über **PeerJS** und den kostenlosen öffentlichen PeerJS-Cloud-Signalisierungsserver. Der Browser des Hosts ist der Server: Raum-Code + Einladungs-Link (`?room=CODE`), animierte Avatare mit Namensschild und Waffe, synchronisierte Mini-Voxel-/Block-Änderungen, Wetter und In-Game-Chat. Zum Testen mehrerer Tabs ohne Internet: `?net=local`.
-- **Truhen** in der Stadt lassen sich öffnen.
-
-| Mini-Voxel-Welt & Mehrspieler | Mehrspieler-Menü |
+| | |
 |---|---|
-| ![Mini-Voxel](docs/screenshots/06-desktop-miniwelt-multiplayer.png) | ![Menü](docs/screenshots/08-menu-multiplayer.png) |
+| ![Stadt](docs/screenshots/v3-01-town.png) | ![Pfad](docs/screenshots/v3-02-path-bridge.png) |
+| ![Düsterwald](docs/screenshots/v3-03-forest.png) | ![Ruinen](docs/screenshots/v3-04-ruins.png) |
+| ![Katakomben](docs/screenshots/v3-05-catacombs.png) | ![Kristallgewölbe](docs/screenshots/v3-06-crystal-vault.png) |
+| ![Boss](docs/screenshots/v3-07-boss.png) | ![Menü](docs/screenshots/v3-00-menu.png) |
 
-<img src="docs/screenshots/07-mobile-ui.png" width="260" alt="Handy-UI mit allen Touch-Buttons">
+<img src="docs/screenshots/v3-08-mobile.png" width="520" alt="Smartphone-Steuerung">
 
+## Neu in Version 3.0
 
-| Laden & Händler | Stadt & Quest-Dialog |
-|---|---|
-| ![Innenraum](docs/screenshots/01-interior-and-shopkeeper.png) | ![Stadt](docs/screenshots/02-town-and-quests.png) |
-| **Sonnenstrahlen (God Rays)** | **Abendsonne durchs Tavernenfenster** |
-| ![God Rays](docs/screenshots/03-weather-and-sunbeams.png) | ![Fenster](docs/screenshots/05-sunbeams-through-window.png) |
-
-<img src="docs/screenshots/04-mobile-view.png" width="260" alt="Smartphone-Ansicht mit Touch-Steuerung und Regen">
-
-## Features
-
-- **Mikro-Voxel überall** – Requisiten (Laternen, Schiffsmodelle, Regale voller Krüge, Fässer, Truhen, Bilder,
-  Totenkopf- und Gildenbanner), NPCs, Ooze, Waffen und Werkzeuge werden aus Voxel-Rastern mit Face-Culling,
-  Ambient Occlusion und Emissive-Kanal gebaut. Requisiten nutzen `THREE.InstancedMesh`.
-- **Prozedurale Welt** mit Chunk-Streaming (gestaffeltes Meshing nach Zeitbudget): Hafenstadt, Wälder, Hügel,
-  Täler, verschneite Gebirge im Norden, Wüste mit Oasen im Süden, Küste und Meer im Osten, Höhlen, Erze und
-  Ruinen im Westen. Simplex-/Ridged-Noise, Seed wählbar.
-- **Licht** – Himmels-, Sonnen-/Mond- und warmes, flackerndes Laternenlicht pro Vertex, Glow-Halos,
-  Laterne in der Hand als dynamisches Licht, Mündungsblitz.
-- **Wetter** – Tag-Nacht-Zyklus mit Voxel-Sonne, -Mond, Sternen und Voxel-Wolken; Klar, Bewölkt, Neblig, Regen,
-  Gewitter (Blitze + Donner), Schnee. **God Rays** als Post-Processing (Okklusionsmaske + radialer Blur):
-  Sonnenstrahlen durch Wolkenlücken, Baumkronen, Gassen und Fenster.
-- **NPCs & Dialoge** – Händler Gustav, Hauptfrau Erin, Baumeister Bruno, Wetter-Magierin Nimbus, Erkunderin Kira,
-  Wirtin Marla u. a. mit „!“/„?“/Sprechblasen-Symbol, 3D-Voxel-Porträt, Schreibmaschinentext und Stimm-Beeps.
-- **12 Quests** – Kampf, Sammeln, Handel, Bauen/Reparieren, Erkundung und Wetter.
-- **HUD** – Quest-Tracker, FPS/Frametime, HP/Food, runde Kompass-Minimap, dynamisches Fadenkreuz, Hotbar mit
-  Munitionsanzeige; Inventar, Laden, Quest-Tagebuch, Einstellungen, Hauptmenü mit Live-Kamera.
-- **Speichern** in `localStorage` (Quests, Inventar, HP/Food, Bauwerke, Uhrzeit, Wetter).
+- **Kein Bauen/Abbauen mehr** – eine handgebaute, statische Story-Welt statt Endlos-Generator.
+- **Alles in 0,125-m-Mikro-Voxeln**, vorgebacken in 32×32-m-Zonen (je 4×4 Chunks à 64³).
+  Jede Zone wird in einem **Web Worker** greedy-gemesht (eine BufferGeometry pro Zone, Face-Culling, Voxel-AO pro Ecke,
+  gebackenes Himmels- und Laternenlicht).
+- **Instancing** für wiederkehrende Requisiten (Laternen, Fackeln, Fässer, Kisten, Büsche, Steine, Gras-Büschel);
+  seltene Deko wird pro Zelle zu einem Mesh zusammengeführt. Bäume: volle 0,125-m-Details in der Nähe,
+  gröberes LOD in der Ferne (dient auch als günstiger Schattenwerfer).
+- **Shader:** Voxel-AO, HD-Texturen (Nearest + Mipmaps) mit Mikro-Rauschen pro Mini-Voxel, Rim-/Fresnel-Licht,
+  warm/kalt-Kontrast, weiche God Rays, Himmels-Shader mit wandernden Wolken, Wasser-Shader, Nebel pro Gebiet
+  (Stadt, Wald, Dungeon, Boss-Arena) und pro Tageszeit/Wetter.
+- **Performance:** eine einzige Sonne/Mond-DirectionalLight mit Shadow-Map (1024 mobil / 2048 Desktop, 30 Hz),
+  Laternen über gebackenes Licht + Emissive + Glow (ein Draw Call), keine Point Lights, Charaktere als
+  Skinned Mesh (ein Draw Call pro Figur), Distanz- und Frustum-Culling, Pixel-Ratio max. 1,5 (mobil 1,25),
+  Qualitätsstufen + automatische FPS-Anpassung, Draw-Call-Anzeige im FPS-Overlay.
+- **Story:** Marla → Hauptfrau Erin → Gustav → Pfad & Düsterwald → Ruinen (rostiger Schlüssel) → Katakomben
+  (Skelett-Wächter, Kristallschlüssel) → Kristallgewölbe (Siegel der Tiefe) → **Boss „Der Wächter der Tiefe“**.
+- **Boss-Kampf:** Lebensbalken oben, angekündigter Bodenschlag, Kristallsplitter-Salven, Schockwelle nach dem Sprung,
+  Erschöpfungsphase (Kern glüht → doppelter Schaden), Phase 2 unter 50 %, Sieges-Sequenz, Belohnungs-Screen und Portal nach Hause.
+- **Kampf:** Schwert mit 3er-Kombo, Blocken (Ausdauer), Ausweichrolle mit Unverwundbarkeit, Steinschloss-Pistole
+  (7 Schuss, Nachladen, Munition), Heiltränke.
+- **UI:** Live-3D-Porträt mit HP, Ausdauer und Questziel oben links, runde Minimap mit Questmarker (im Dungeon
+  automatisch als Grundriss), kompakte 3-Slot-Hotbar, Quest-Marker in der Welt, große Karte [M].
+- **Mobil:** Joystick links, Umsehen rechts, Knöpfe für Angriff/Schuss, Ausweichen, Springen, Blocken,
+  Interagieren, Heiltrank und Nachladen.
+- Mehrspieler (PeerJS, kostenlos): Mitspieler sehen sich gegenseitig, inkl. Chat.
 
 ## Steuerung
 
-| PC | Aktion | Smartphone |
+| PC | Aktion | Handy |
 |---|---|---|
-| W A S D | Laufen | Stick links (ganz nach vorn = Sprint) |
-| Maus | Umsehen | rechte Bildschirmhälfte wischen |
-| Linksklick | Angreifen / Schießen / Abbauen (halten) | ⚔ |
-| Rechtsklick | Platzieren / Essen / Nachladen | ▣ |
-| Leertaste | Springen / Schwimmen | ⤒ |
-| E | Sprechen / Truhe öffnen | 💬 |
-| B | Bau-Modus Mini-Voxel ↔ Block | ▦/◆ |
-| T / Enter | Chat | ✉ |
-| R | Nachladen | ▣ (mit Pistole) |
-| Shift | Sprinten | Stick ganz nach vorn |
-| 1–9 / Mausrad | Hotbar | Hotbar antippen |
-| I / Tab · J / Q · Esc | Inventar · Quests · Pause | 🎒 · 📜 · II |
-
-**Hinweis Mehrspieler:** Monster und Quests laufen bei jedem Spieler lokal; Welt, Bauwerke, Wetter, Avatare und Chat werden geteilt. Gast-Welten werden nicht in den eigenen Spielstand gespeichert. In sehr restriktiven Netzwerken (z. B. manche Firmen-WLANs) kann WebRTC blockiert sein.
-
-## Erste Quests
-
-1. **Erin:** *Besiege die Ooze in der Stadt* (13 Ooze) – startet automatisch.
-2. **Gustav:** *Proviant für die Reise* → *Eisen für die Schmiede*.
-3. **Bruno:** *Holz für den neuen Steg* → *Licht für die Gassen* → *Repariere die Mauer*.
-4. **Nimbus:** *Die Sprache des Himmels* (Regen beschwören) → *Herz des Gewitters*; danach jedes Wetter wählbar.
-5. **Kira:** *Der Blick vom Nordgipfel* → *Die Oase im Süden* → *Die alten Ruinen*.
+| WASD / Maus | Laufen / Umsehen | Stick links / rechts wischen |
+| Shift | Sprinten (Ausdauer) | Stick ganz nach vorn |
+| Linksklick | Schwert-Kombo / Schießen | ⚔ |
+| Rechtsklick / F halten | Blocken | 🛡 |
+| Q / Strg | Ausweichrolle | ⤳ |
+| Leertaste | Springen | ⤒ |
+| R | Nachladen | ↻ |
+| H | Heiltrank | 🧪 |
+| E | Sprechen / Truhe / Tor | 💬 |
+| 1–3, Mausrad | Schwert · Pistole · Trank | Hotbar antippen |
+| M / J / T / Esc | Karte / Tagebuch / Chat / Pause | 📜 ✉ II |
 
 ## Entwicklung
 
@@ -86,16 +65,18 @@ Partikel und Lichtquellen.
 npm install
 npm run dev            # http://localhost:5173/Voxel-/
 npm run build          # Produktions-Build nach dist/
-npm run fetch-textures # lädt das Internet-Texturpaket nach public/textures/
-npm run screenshots    # Playwright-Screenshots nach docs/screenshots/ (BASE_URL setzen)
+npm run screenshots    # Playwright-Screenshots: node scripts/screenshots.mjs <url> docs/screenshots
 ```
 
-Deployment: `.github/workflows/deploy.yml` baut bei jedem Push auf `main` mit Vite und veröffentlicht `dist/` auf dem Branch `gh-pages` (GitHub Pages).
+Aufbau: `worlddef.ts` (handgebaute Welt aus Brushes + Terrain), `town.ts` / `wb.ts` (Stadt-Baukasten),
+`mesher.ts` + `mesher.worker.ts` (Greedy-Meshing der Zonen), `voxworld.ts` (Streaming, Kollision, Props),
+`lighting.ts` (Shader), `story.ts`, `entities.ts` (NPCs, Gegner, Boss), `boss.ts`, `game.ts`, `ui.ts`.
+
+Deployment: `.github/workflows/deploy.yml` baut bei jedem Push auf `main` und veröffentlicht `dist/` auf `gh-pages`.
 
 ## Credits & Lizenzen
 
 - Code: MIT.
-- Standard-Texturen: prozedural erzeugtes „HD Micro-Voxel Pack“ (32/64/128 px), Teil dieses Projekts.
-- Optionales Internet-Texturpaket: **ProgrammerArt** von deathcap – https://github.com/deathcap/ProgrammerArt –
-  Lizenz **CC BY 4.0** (in den Einstellungen umschaltbar, Lizenztext in `public/textures/programmerart/`).
+- Texturen: prozedural erzeugtes „HD Micro-Voxel Pack“, Teil dieses Projekts.
+- Optionales Internet-Texturpaket: **ProgrammerArt** von deathcap – CC BY 4.0.
 - Three.js (MIT), PeerJS (MIT).

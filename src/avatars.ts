@@ -3,7 +3,8 @@ import { buildHumanoid, Humanoid, playerSpec, CH_SCALE } from './characters';
 import { getModelGeometry } from './models';
 import { ITEMS, itemModelId } from './items';
 import type { PlayerState } from './net';
-import type { World } from './world';
+import { makePropMaterial } from './lighting';
+const _l: [number, number] = [0, 0];
 
 /** attach the equipped item to a humanoid's right hand */
 export function setHeldItem(h: Humanoid, item: string | null) {
@@ -68,7 +69,8 @@ export class RemoteAvatar {
   t = Math.random() * 5;
   lastSeen = performance.now();
   constructor(public id: string, public name: string, color: number) {
-    this.body = buildHumanoid(playerSpec(color));
+    this.body = buildHumanoid(playerSpec(color), makePropMaterial(false, true), true);
+    this.body.group.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.castShadow = true; });
     this.plate = nameplate(name);
     this.plate.position.y = this.body.height + 0.45;
     this.body.group.add(this.plate);
@@ -83,7 +85,7 @@ export class RemoteAvatar {
     this.lastSeen = performance.now();
     if (this.body.group.position.lengthSq() === 0) this.body.group.position.copy(this.target);
   }
-  update(dt: number, world: World) {
+  update(dt: number, world: { lightAt(x: number, y: number, z: number, o: [number, number]): [number, number] }) {
     this.t += dt;
     const g = this.body.group;
     g.position.lerp(this.target, Math.min(1, dt * 10));
@@ -95,7 +97,7 @@ export class RemoteAvatar {
     this.walk += dt * this.speed * 2.2;
     this.act = Math.max(0, this.act - dt * 3);
     animateHumanoid(this.body, this.t, this.walk, this.speed, this.act, this.pitch);
-    const [sky, bl] = world.lightAt(g.position.x, g.position.y, g.position.z);
-    this.body.material.uniforms.uLocalLight.value.set(Math.max(sky, 0.18), Math.min(1, Math.sqrt(bl)));
+    const [sky, bl] = world.lightAt(g.position.x, g.position.y, g.position.z, _l);
+    this.body.material.userData.local.value.set(Math.max(sky, 0.18), Math.min(1, Math.sqrt(bl)));
   }
 }

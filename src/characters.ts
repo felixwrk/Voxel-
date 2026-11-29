@@ -12,14 +12,14 @@ export const CH_SCALE = 1 / 17.5;
 export interface CharSpec {
   skin: number; hair: number; shirt: number; pants: number; shoes: number;
   paint?: (p: { head: VoxelModel; torso: VoxelModel; armL: VoxelModel; armR: VoxelModel; legL: VoxelModel; legR: VoxelModel }) => void;
-  held?: 'staff' | 'spear' | 'hammer' | 'map' | 'mug';
+  held?: 'staff' | 'spear' | 'hammer' | 'map' | 'mug' | 'blade';
 }
 
 export interface Humanoid {
   group: THREE.Group;
   hand: THREE.Group;
   head: THREE.Object3D; torso: THREE.Object3D; armL: THREE.Object3D; armR: THREE.Object3D; legL: THREE.Object3D; legR: THREE.Object3D;
-  material: THREE.ShaderMaterial;
+  material: THREE.Material & { uniforms?: Record<string, THREE.IUniform> };
   height: number;
 }
 
@@ -38,7 +38,7 @@ export function shadeHex(c: number, f: number) {
   return (r << 16) | (g << 8) | b;
 }
 
-export function buildHumanoid(spec: CharSpec, mat = makeModelMaterial(false)): Humanoid {
+export function buildHumanoid(spec: CharSpec, mat: THREE.Material = makeModelMaterial(false), skinned = false): Humanoid {
   const head = new VoxelModel(10, 12, 10);
   const torso = new VoxelModel(10, 12, 6);
   const armL = new VoxelModel(4, 12, 4);
@@ -67,6 +67,7 @@ export function buildHumanoid(spec: CharSpec, mat = makeModelMaterial(false)): H
   spec.paint?.({ head, torso, armL, armR, legL, legR });
 
   const s = CH_SCALE;
+  if (skinned) return buildSkinned(spec, mat, { head, torso, armL, armR, legL, legR });
   const mk = (m: VoxelModel, pivot: [number, number, number]) => new THREE.Mesh(m.build(s, pivot, 0.05), mat);
   const group = new THREE.Group();
   const legLm = mk(legL, [2.5, 12, 2.5]);
@@ -99,6 +100,78 @@ export function buildHumanoid(spec: CharSpec, mat = makeModelMaterial(false)): H
   return { group, hand, head: headM, torso: torsoM, armL: armLm, armR: armRm, legL: legLm, legR: legRm, material: mat, height: 34 * s };
 }
 
+/**
+ * One SkinnedMesh per character (rigid skinning, 1 bone per body part) →
+ * a single draw call instead of 6–7, while the animation code keeps rotating
+ * the same head/torso/arm/leg nodes (now THREE.Bone objects).
+ */
+function buildSkinned(spec: CharSpec, mat: THREE.Material, parts: Record<'head' | 'torso' | 'armL' | 'armR' | 'legL' | 'legR', VoxelModel>): Humanoid {
+  const s = CH_SCALE;
+  const root = new THREE.Bone();
+  const legL = new THREE.Bone(), legR = new THREE.Bone(), torso = new THREE.Bone(), head = new THREE.Bone(), armL = new THREE.Bone(), armR = new THREE.Bone(), held = new THREE.Bone();
+  legL.position.set(-2.5 * s, 12 * s, 0);
+  legR.position.set(2.5 * s, 12 * s, 0);
+  torso.position.set(0, 12 * s, 0);
+  head.position.set(0, 12 * s, 0);
+  armL.position.set(-7 * s, 12 * s, 0);
+  armR.position.set(7 * s, 12 * s, 0);
+  held.position.set(0, -11 * s, 2 * s);
+  held.rotation.x = spec.held === 'staff' || spec.held === 'spear' ? 0 : -1.2;
+  root.add(legL, legR, torso);
+  torso.add(head, armL, armR);
+  armR.add(held);
+  const bones = [root, legL, legR, torso, head, armL, armR, held];
+  root.updateMatrixWorld(true);
+  const list: [VoxelModel, [number, number, number], THREE.Bone][] = [
+    [parts.legL, [2.5, 12, 2.5], legL], [parts.legR, [2.5, 12, 2.5], legR], [parts.torso, [5, 0, 3], torso],
+    [parts.head, [5, 0, 5], head], [parts.armL, [2, 12, 2], armL], [parts.armR, [2, 12, 2], armR],
+  ];
+  if (spec.held) list.push([heldItem(spec.held), [1, 6, 1], held]);
+  const geos = list.map(([m, pv, bone]) => {
+    const g = m.build(s, pv, 0.05);
+    g.applyMatrix4(bone.matrixWorld);
+    const n = g.attributes.position.count, bi = bones.indexOf(bone);
+    g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(new Uint16Array(n * 4).fill(0).map((_, i) => (i % 4 === 0 ? bi : 0)), 4));
+    g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(new Float32Array(n * 4).map((_, i) => (i % 4 === 0 ? 1 : 0)), 4));
+    return g;
+  });
+  const merged = mergeGeos(geos);
+  const mesh = new THREE.SkinnedMesh(merged, mat);
+  mesh.add(root);
+  mesh.bind(new THREE.Skeleton(bones));
+  mesh.frustumCulled = false;
+  const group = new THREE.Group();
+  group.add(mesh);
+  const hand = new THREE.Group();
+  hand.position.set(0, -11 * s, 1 * s);
+  armR.add(hand);
+  return { group, hand, head, torso, armL, armR, legL, legR, material: mat, height: 34 * s };
+}
+function mergeGeos(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const names = Object.keys(geos[0].attributes);
+  const out = new THREE.BufferGeometry();
+  let total = 0;
+  for (const g of geos) total += g.attributes.position.count;
+  for (const nm of names) {
+    const a0 = geos[0].attributes[nm] as THREE.BufferAttribute;
+    const Arr = a0.array.constructor as unknown as new (n: number) => THREE.TypedArray;
+    const arr = new Arr(total * a0.itemSize);
+    let o = 0;
+    for (const g of geos) { const a = g.attributes[nm] as THREE.BufferAttribute; arr.set(a.array as ArrayLike<number>, o); o += a.array.length; }
+    out.setAttribute(nm, new THREE.BufferAttribute(arr, a0.itemSize, a0.normalized));
+  }
+  const idx: number[] = [];
+  let base = 0;
+  for (const g of geos) {
+    if (g.index) for (let i = 0; i < g.index.count; i++) idx.push(g.index.getX(i) + base);
+    else for (let i = 0; i < g.attributes.position.count; i++) idx.push(i + base);
+    base += g.attributes.position.count;
+  }
+  out.setIndex(idx);
+  out.computeBoundingSphere();
+  return out;
+}
+
 function heldItem(kind: NonNullable<CharSpec['held']>): VoxelModel {
   if (kind === 'staff') {
     const m = new VoxelModel(3, 34, 3);
@@ -118,6 +191,13 @@ function heldItem(kind: NonNullable<CharSpec['held']>): VoxelModel {
     const m = new VoxelModel(6, 14, 3);
     m.box(2, 0, 1, 3, 10, 1, C.woodDark);
     m.box(0, 10, 0, 5, 13, 2, C.iron);
+    return m;
+  }
+  if (kind === 'blade') {
+    const m = new VoxelModel(3, 26, 3);
+    m.box(1, 0, 1, 1, 5, 1, 0x4a3a2a);
+    m.box(0, 5, 0, 2, 5, 2, 0x6a6a70);
+    m.box(1, 6, 1, 1, 25, 1, (x, y) => (y % 5 === 0 ? 0x8a8a80 : 0xb8b8b0));
     return m;
   }
   if (kind === 'mug') {
@@ -150,6 +230,26 @@ export function playerSpec(color: number): CharSpec {
     },
   };
 }
+
+const BONE = 0xe6dfc8, BONE_D = 0xb8ae94;
+export const SKELETON_SPEC: CharSpec = {
+  skin: BONE, hair: BONE, shirt: 0x2a2420, pants: 0x2a2420, shoes: BONE_D, held: 'blade',
+  paint: ({ head, torso, armL, armR, legL, legR }) => {
+    head.box(0, 0, 0, 9, 9, 9, BONE);
+    head.box(1, 4, 9, 3, 6, 9, 0x111111).box(6, 4, 9, 8, 6, 9, 0x111111);
+    head.set(2, 5, 9, 0xff4a2a | EMISSIVE).set(7, 5, 9, 0xff4a2a | EMISSIVE);
+    head.box(4, 2, 9, 5, 3, 9, 0x222222);
+    head.box(1, 0, 9, 8, 1, 9, BONE_D);
+    for (let x = 1; x < 9; x += 2) head.set(x, 1, 9, 0x222222);
+    torso.clear(0, 0, 0, 9, 11, 5);
+    torso.box(4, 0, 2, 5, 11, 3, BONE);
+    for (let y = 4; y <= 10; y += 2) torso.box(1, y, 1, 8, y, 4, BONE);
+    torso.box(2, 0, 1, 7, 2, 4, BONE_D);
+    torso.box(0, 9, 0, 9, 11, 5, 0x5a3a2a); // rusty shoulder plate
+    for (const a of [armL, armR]) { a.clear(0, 0, 0, 3, 11, 3); a.box(1, 0, 1, 2, 11, 2, BONE); a.box(0, 0, 0, 3, 2, 3, BONE_D); }
+    for (const l of [legL, legR]) { l.clear(0, 0, 0, 4, 11, 4); l.box(1, 0, 1, 3, 11, 3, BONE); l.box(0, 0, 0, 4, 1, 4, BONE_D); }
+  },
+};
 
 export const NPC_SPECS: Record<string, CharSpec> = {
   gustav: {
