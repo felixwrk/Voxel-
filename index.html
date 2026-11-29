@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="theme-color" content="#1a120a" />
+    <meta name="description" content="Brisenhafen – ein Mikro-Voxel 3D Action-RPG im Browser: NPCs, Quests, Wetter, God Rays." />
+    <title>Brisenhafen – Mikro-Voxel RPG</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23b5604a'/%3E%3Crect x='3' y='3' width='10' height='10' fill='%23ffd27a'/%3E%3Crect x='6' y='6' width='4' height='4' fill='%23fff1b8'/%3E%3C/svg%3E" />
+    <script type="module" crossorigin src="/Voxel-/assets/index-Cq6txco_.js"></script>
+    <link rel="stylesheet" crossorigin href="/Voxel-/assets/index-G3uele7_.css">
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+
+    <!-- ================= HUD ================= -->
+    <div id="hud" class="hidden">
+      <div id="status">
+        <div id="selfFrame"><canvas id="selfCam" width="160" height="160"></canvas><div id="selfName"></div></div>
+        <div id="statusBars">
+          <div class="bar hp"><div class="fill" id="hpFill"></div><span id="hpText">100 / 100</span></div>
+          <div class="bar st"><div class="fill" id="stFill"></div></div>
+          <div id="objective"><div class="ol">Hauptquest</div><div id="objTitle"></div><div id="objHint"></div></div>
+        </div>
+      </div>
+      <div id="bossBar" class="hidden"><div class="bn">Der Wächter der Tiefe</div><div class="bb"><div id="bossFill"></div><div id="bossLag"></div></div></div>
+      <div id="mapWrap">
+        <canvas id="minimap" width="180" height="180"></canvas>
+        <div id="mapArea"></div>
+      </div>
+      <div id="mapInfo"><div id="clock"></div><div id="netInfo"></div></div>
+      <div id="crosshair"><i></i><i></i><i></i><i></i></div>
+      <div id="hitmark"></div>
+      <div id="prompt"></div>
+      <div id="marker"><span>◆</span><b id="markerD"></b></div>
+      <div id="toasts"></div>
+      <div id="floats"></div>
+      <div id="areaTitle"></div>
+      <div id="banner"></div>
+      <div id="chat"><div id="chatLog"></div><div id="chatRow" class="hidden"><input id="chatInput" maxlength="160" placeholder="Nachricht … (Enter senden)" autocomplete="off"><button id="chatSend">➤</button></div></div>
+      <div id="hotbarWrap">
+        <div id="itemLabel"></div>
+        <div id="hotbar"></div>
+        <div id="coins">⛁ 0</div>
+      </div>
+      <div id="fps"></div>
+      <div id="underwater"></div>
+      <div id="death" class="hidden"><div>Du wurdest besiegt …</div><small>Du erwachst am letzten Kontrollpunkt</small></div>
+      <div id="fade"></div>
+    </div>
+
+    <!-- ================= TOUCH ================= -->
+    <div id="touch" class="hidden">
+      <div id="lookZone"></div>
+      <div id="stick"><div id="stickKnob"></div></div>
+      <button id="tAttack" class="tb main" aria-label="Angreifen / Schießen">⚔</button>
+      <button id="tJump" class="tb" aria-label="Springen">⤒</button>
+      <button id="tDodge" class="tb" aria-label="Ausweichen">⤳</button>
+      <button id="tBlock" class="tb" aria-label="Blocken">🛡</button>
+      <button id="tPotion" class="tb small2" aria-label="Heiltrank">🧪</button>
+      <button id="tReload" class="tb small2" aria-label="Nachladen">↻</button>
+      <button id="tTalk" class="tb talk hidden" aria-label="Interagieren">💬</button>
+      <div id="ttop">
+        <button id="tQuest" class="tb small" aria-label="Quests">📜</button>
+        <button id="tChat" class="tb small" aria-label="Chat">✉</button>
+        <button id="tPause" class="tb small" aria-label="Pause">II</button>
+      </div>
+    </div>
+
+    <!-- ================= DIALOG ================= -->
+    <div id="dialog" class="panel hidden">
+      <div id="portraitWrap"><canvas id="portrait" width="180" height="180"></canvas></div>
+      <div id="dlgBody">
+        <div id="dlgName"></div>
+        <div id="dlgText"></div>
+        <div id="dlgOpts"></div>
+      </div>
+    </div>
+
+    <!-- ================= GENERIC WINDOW ================= -->
+    <div id="window" class="panel hidden">
+      <div id="winHead"><span id="winTitle"></span><button id="winClose">✕</button></div>
+      <div id="winBody"></div>
+    </div>
+
+    <!-- ================= MAIN MENU ================= -->
+    <div id="menu" class="hidden">
+      <div id="menuInner">
+        <div id="logo">
+          <div class="l1">BRISENHAFEN</div>
+          <div class="l2">Der Wächter der Tiefe – ein Mikro-Voxel Action-RPG</div>
+        </div>
+        <div id="menuBtns"></div>
+        <div id="menuFoot">Der Wächter der Tiefe · WASD · Maus · E sprechen · Touch auf dem Handy</div>
+      </div>
+    </div>
+
+    <div id="loading">
+      <div class="lbox">
+        <div class="ltitle">BRISENHAFEN</div>
+        <div id="loadText">Lade Welt …</div>
+        <div class="lbar"><div id="loadFill"></div></div>
+      </div>
+    </div>
+
+  </body>
+</html>
