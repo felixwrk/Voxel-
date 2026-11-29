@@ -7,14 +7,14 @@ export enum B {
   PLANKS, BRICK, GLASS, ROOF, PLASTER, BEAM, IRON_ORE, GOLD_ORE, COAL_ORE, CACTUS,
   SANDSTONE, BEDROCK, FLOOR, CLOTH, LANTERN, TORCH, CRATE, BOOKSHELF, GRAVEL, MOSSY,
   HAY, PINE_LEAVES, FLOWER_RED, FLOWER_YELLOW, TUFT, SHIP, CANDLE, BARREL, FLOWERPOT, DARK_BRICK,
-  SNOW_LEAVES, CRYSTAL, COUNTER,
+  SNOW_LEAVES, CRYSTAL, COUNTER, FRAME, TALLGRASS, DRYGRASS,
 }
 
 export const TILE_NAMES = [
   'grass_top', 'grass_side', 'dirt', 'stone', 'cobble', 'sand', 'snow', 'snow_side', 'water', 'log_top',
   'log_side', 'leaves', 'planks', 'brick', 'glass', 'roof', 'plaster', 'beam', 'iron_ore', 'gold_ore',
   'coal_ore', 'cactus_side', 'cactus_top', 'sandstone', 'bedrock', 'floor', 'cloth', 'crate', 'bookshelf', 'gravel',
-  'mossy', 'hay', 'hay_top', 'pine_leaves', 'dark_brick', 'snow_leaves', 'sandstone_top',
+  'mossy', 'hay', 'hay_top', 'pine_leaves', 'dark_brick', 'snow_leaves', 'sandstone_top', 'glass_pane', 'tallgrass', 'drygrass',
 ] as const;
 export type TileName = (typeof TILE_NAMES)[number];
 export const TILE: Record<string, number> = {};
@@ -44,18 +44,18 @@ function def(id: number, d: Omit<BlockDef, 'id'>) {
 const t3 = (a: TileName): [TileName, TileName, TileName] => [a, a, a];
 
 def(B.AIR, { name: 'Luft', solid: false, opaque: false, hardness: 0, map: 0x000000 });
-def(B.GRASS, { name: 'Gras', tiles: ['grass_top', 'dirt', 'grass_side'], solid: true, opaque: true, hardness: 0.6, tool: 'any', drop: 'dirt', map: 0x5f9e3a });
+def(B.GRASS, { name: 'Gras', tiles: ['grass_top', 'grass_top', 'grass_top'], solid: true, opaque: true, hardness: 0.6, tool: 'any', drop: 'dirt', map: 0x5f9e3a });
 def(B.DIRT, { name: 'Erde', tiles: t3('dirt'), solid: true, opaque: true, hardness: 0.5, tool: 'any', drop: 'dirt', map: 0x8a5d3b });
 def(B.STONE, { name: 'Stein', tiles: t3('stone'), solid: true, opaque: true, hardness: 1.6, tool: 'pick', drop: 'cobble', map: 0x8a8a8a });
 def(B.COBBLE, { name: 'Pflasterstein', tiles: t3('cobble'), solid: true, opaque: true, hardness: 1.8, tool: 'pick', drop: 'cobble', map: 0x9a9690 });
 def(B.SAND, { name: 'Sand', tiles: t3('sand'), solid: true, opaque: true, hardness: 0.5, tool: 'any', drop: 'sand', map: 0xe2d29b });
-def(B.SNOW, { name: 'Schnee', tiles: ['snow', 'dirt', 'snow_side'], solid: true, opaque: true, hardness: 0.5, tool: 'any', drop: 'dirt', map: 0xf2f6fa });
+def(B.SNOW, { name: 'Schnee', tiles: ['snow', 'snow', 'snow'], solid: true, opaque: true, hardness: 0.5, tool: 'any', drop: 'dirt', map: 0xf2f6fa });
 def(B.WATER, { name: 'Wasser', tiles: t3('water'), solid: false, opaque: false, transparent: true, hardness: 0, map: 0x3b77c9 });
 def(B.LOG, { name: 'Holzstamm', tiles: ['log_top', 'log_top', 'log_side'], solid: true, opaque: true, hardness: 1.4, tool: 'axe', drop: 'log', map: 0x6b4a2b });
 def(B.LEAVES, { name: 'Laub', tiles: t3('leaves'), solid: true, opaque: true, cutout: true, hardness: 0.3, tool: 'any', drop: 'apple?', map: 0x3f7f2a });
 def(B.PLANKS, { name: 'Holzplanken', tiles: t3('planks'), solid: true, opaque: true, hardness: 1.0, tool: 'axe', drop: 'planks', map: 0xb07b45 });
 def(B.BRICK, { name: 'Ziegel', tiles: t3('brick'), solid: true, opaque: true, hardness: 2.0, tool: 'pick', drop: 'brick', map: 0xa65a46 });
-def(B.GLASS, { name: 'Fensterglas', tiles: t3('glass'), solid: true, opaque: false, transparent: true, hardness: 0.4, tool: 'any', drop: 'glass', map: 0x9fd3e6 });
+def(B.GLASS, { name: 'Fensterglas', tiles: t3('glass_pane'), solid: true, opaque: false, transparent: true, hardness: 0.4, tool: 'any', drop: 'glass', map: 0x9fd3e6 });
 def(B.ROOF, { name: 'Dachziegel', tiles: t3('roof'), solid: true, opaque: true, hardness: 1.5, tool: 'pick', drop: 'roof', map: 0x7d3a2c });
 def(B.PLASTER, { name: 'Putz', tiles: t3('plaster'), solid: true, opaque: true, hardness: 1.2, tool: 'pick', drop: 'plaster', map: 0xe8dcc4 });
 def(B.BEAM, { name: 'Dunkles Holz', tiles: t3('beam'), solid: true, opaque: true, hardness: 1.2, tool: 'axe', drop: 'beam', map: 0x5a3a22 });
@@ -86,6 +86,9 @@ def(B.DARK_BRICK, { name: 'Dunkler Ziegel', tiles: t3('dark_brick'), solid: true
 def(B.SNOW_LEAVES, { name: 'Verschneite Nadeln', tiles: t3('snow_leaves'), solid: true, opaque: true, cutout: true, hardness: 0.3, tool: 'any', map: 0xdbe6e8 });
 def(B.CRYSTAL, { name: 'Wetterkristall', model: 'crystal', solid: true, opaque: false, light: 10, hardness: 9999, map: 0x8fd8ff });
 
+def(B.FRAME, { name: 'Fensterrahmen', tiles: t3('beam'), solid: true, opaque: true, hardness: 0.8, tool: 'axe', drop: 'beam', map: 0x5a3a22 });
+def(B.TALLGRASS, { name: 'Hohes Gras', tiles: t3('tallgrass'), solid: false, opaque: false, cutout: true, hardness: 0.05, tool: 'any', map: 0x6aa832 });
+def(B.DRYGRASS, { name: 'Trockenes Gras', tiles: t3('drygrass'), solid: false, opaque: false, cutout: true, hardness: 0.05, tool: 'any', map: 0xb0b84a });
 def(B.COUNTER, { name: 'Tresen', model: 'counter', solid: true, opaque: false, hardness: 1.2, tool: 'axe', drop: 'planks', map: 0x8a5a32 });
 
 export const BLOCKS = defs;
@@ -96,10 +99,14 @@ export const IS_SOLID = new Uint8Array(256);
 export const IS_OPAQUE = new Uint8Array(256);
 export const IS_MODEL = new Uint8Array(256);
 export const LIGHT_EMIT = new Uint8Array(256);
+export const IS_TRANSPARENT = new Uint8Array(256);
+export const IS_CUTOUT = new Uint8Array(256);
 for (const d of defs) {
   if (!d) continue;
   IS_SOLID[d.id] = d.solid ? 1 : 0;
   IS_OPAQUE[d.id] = d.opaque ? 1 : 0;
   IS_MODEL[d.id] = d.model ? 1 : 0;
   LIGHT_EMIT[d.id] = d.light ?? 0;
+  IS_TRANSPARENT[d.id] = d.transparent ? 1 : 0;
+  IS_CUTOUT[d.id] = d.cutout ? 1 : 0;
 }

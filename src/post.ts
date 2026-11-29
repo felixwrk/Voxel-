@@ -56,7 +56,7 @@ export class Pipeline {
           if (uRays > 0.001) c += texture2D(tRays, vUv).rgb * uRayCol * uRays;
           c *= uExposure * uTint;
           c = aces(c * 1.05);
-          float l = dot(c, vec3(0.299,0.587,0.114)); c = mix(vec3(l), c, 1.12);
+          float l = dot(c, vec3(0.299,0.587,0.114)); c = mix(vec3(l), c, 1.06);
           vec2 q = vUv - 0.5; c *= 1.0 - dot(q,q) * uVignette * 1.6;
           c = mix(c, vec3(0.6,0.0,0.0), uHurt * smoothstep(0.15, 0.75, length(q)));
           c = pow(max(c, 0.0), vec3(1.0/2.2));

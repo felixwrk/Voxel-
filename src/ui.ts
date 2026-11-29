@@ -6,7 +6,8 @@ import { makeModelMaterial } from './lighting';
 import { BLOCKS, B } from './blocks';
 import { QUESTS, QUEST_BY_ID, QuestDef } from './quests';
 import { Npc, NPC_INFO } from './entities';
-import { buildHumanoid, NPC_SPECS, Humanoid, CH_SCALE } from './characters';
+import { buildHumanoid, NPC_SPECS, Humanoid, CH_SCALE, playerSpec, PLAYER_COLORS } from './characters';
+import { setHeldItem, animateHumanoid } from './avatars';
 import { sfx } from './audio';
 import { IS_MOBILE, Settings } from './settings';
 import { WEATHER_NAMES, Weather } from './sky';
@@ -21,6 +22,16 @@ export class UI {
   private icons = new Map<string, string>();
   private prRenderer: THREE.WebGLRenderer;
   private prScene = new THREE.Scene();
+  private selfScene = new THREE.Scene();
+  private selfCam = new THREE.PerspectiveCamera(32, 1, 0.05, 20);
+  private self: Humanoid | null = null;
+  private selfColor = -1;
+  private selfT = 0;
+  private selfWalk = 0;
+  private lastHp = 100;
+  private hitT = 0;
+  private healT = 0;
+  private chatOpen = false;
   private prCam = new THREE.PerspectiveCamera(30, 1, 0.05, 20);
   private prChar: Humanoid | null = null;
   private iconMat = makeModelMaterial(false, { emissiveBoost: 1.6 });
@@ -41,8 +52,16 @@ export class UI {
   menuVisible = false;
 
   constructor(private game: Game) {
-    this.prRenderer = new THREE.WebGLRenderer({ canvas: $<HTMLCanvasElement>('portrait'), alpha: true, antialias: false, preserveDrawingBuffer: true });
+    // one small offscreen WebGL renderer draws item icons, the dialog portrait and the live self-portrait
+    this.prRenderer = new THREE.WebGLRenderer({ canvas: document.createElement('canvas'), alpha: true, antialias: false, preserveDrawingBuffer: true });
     this.prRenderer.setPixelRatio(1);
+    if (IS_MOBILE) document.body.classList.add('mobile');
+    $('chatSend').onclick = () => this.submitChat();
+    $<HTMLInputElement>('chatInput').addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') this.submitChat();
+      if (e.key === 'Escape') this.closeChat();
+    });
     this.iconMat.uniforms.uGamma.value = 1;
     this.iconMat.uniforms.uLocalLight.value.set(1.0, 0.25);
     this.mapCanvas.width = this.mapCanvas.height = 75;
@@ -80,7 +99,7 @@ export class UI {
       this.icons.set(id, r.domElement.toDataURL());
       scene.remove(holder);
     }
-    r.setSize(180, 180, false);
+    r.setSize(192, 192, false);
   }
   icon(id: string) {
     return this.icons.get(id) ?? '';
@@ -132,6 +151,7 @@ export class UI {
       if (s) {
         d.innerHTML += `<img src="${this.icon(s.item)}">`;
         if (s.n > 1) d.innerHTML += `<span class="n">${s.n}</span>`;
+        if (g.inv.minis[s.item]) d.innerHTML += `<span class="mn">+${g.inv.minis[s.item]}◆</span>`;
         if (ITEMS[s.item].kind === 'gun') d.innerHTML += `<span class="ammo">${g.inv.pistolMag}/7</span>`;
       }
       d.onpointerdown = (e) => { e.stopPropagation(); g.selectSlot(i); };
@@ -158,6 +178,11 @@ export class UI {
     $('foodFill').style.transform = `scaleX(${p.food / 100})`;
     $('foodText').textContent = `Food ${Math.ceil(p.food)}`;
     $('coins').textContent = `⛁ ${g.inv.coins} Münzen`;
+    $('modeInfo').textContent = g.buildMode === 'mini' ? '🔹 Bauen: Mini-Voxel [B]' : '🔷 Bauen: Ganzer Block [B]';
+    $('tBuild').classList.toggle('mini', g.buildMode === 'mini');
+    $('tBuild').textContent = g.buildMode === 'mini' ? '◆' : '▦';
+    this.renderSelf(dt);
+    $('netInfo').textContent = g.net.online ? `👥 ${g.net.count} online · Raum ${g.net.code}` : '';
     $('fps').textContent = g.settings.showFps ? `CPU FT: ${g.frameMs.toFixed(1)}  ·  ${Math.round(g.fps)} FPS` : '';
     // tracker
     const tid = g.quests.tracked;
@@ -170,7 +195,7 @@ export class UI {
       $('trackProg').textContent = 'Keine aktive Quest – sprich mit Leuten mit „!“';
     }
     const biome = g.world.gen.biomeAt(Math.floor(p.pos.x), Math.floor(p.pos.z));
-    $('clock').textContent = `${g.sky.clock()} · ${WEATHER_NAMES[g.sky.weather]} · ${({ plains: 'Grasland', forest: 'Wald', desert: 'Wüste', snow: 'Schneegebirge', mountain: 'Gebirge', beach: 'Küste', ocean: 'Meer', town: 'Brisenhafen' } as Record<string, string>)[biome]}`;
+    $('clock').textContent = `${g.sky.clock()} · ${WEATHER_NAMES[g.sky.weather]}\n${({ plains: 'Grasland', forest: 'Wald', desert: 'Wüste', snow: 'Schneegebirge', mountain: 'Gebirge', beach: 'Küste', ocean: 'Meer', town: 'Brisenhafen' } as Record<string, string>)[biome]}`;
     $('underwater').style.display = p.headInWater ? 'block' : 'none';
 
     // compass letters
@@ -226,18 +251,18 @@ export class UI {
       for (let i = 0; i < 75; i++) {
         const sx = (i - 37) * 0.75, sy = (j - 37) * 0.75;
         const wx = Math.floor(p.x + rx * sx - fx * sy), wz = Math.floor(p.z + rz * sx - fz * sy);
-        const c = w.chunkAt(wx, wz);
+        const sf = w.surfaceAt(wx + 0.5, wz + 0.5);
         const k = (j * 75 + i) * 4;
-        if (!c) { d[k] = d[k + 1] = d[k + 2] = 20; d[k + 3] = 200; continue; }
-        const ci = wx - c.cx * 16 + (wz - c.cz * 16) * 16;
-        let top = c.topAny[ci];
+        if (!sf) { d[k] = d[k + 1] = d[k + 2] = 20; d[k + 3] = 200; continue; }
+        let top = Math.floor(sf.y - 0.01);
+        let id = sf.id;
         if (indoor && top > p.y + 1) {
-          // show floor plan when inside buildings
+          // floor plan when inside buildings
           let y = Math.floor(p.y + 1);
-          while (y > 0 && !w.isSolid(wx, y, wz)) y--;
-          top = w.isSolid(wx, Math.floor(p.y + 1), wz) ? Math.floor(p.y + 1) : y;
+          while (y > 0 && !w.isSolid(wx + 0.5, y + 0.1, wz + 0.5)) y--;
+          top = w.isSolid(wx + 0.5, Math.floor(p.y + 1) + 0.5, wz + 0.5) ? Math.floor(p.y + 1) : y;
+          id = w.getBlock(wx, top, wz);
         }
-        let id = w.getBlock(wx, top, wz);
         let col = BLOCKS[id]?.map ?? 0;
         if (top < SEA && w.getBlock(wx, SEA, wz) === B.WATER) col = 0x3b77c9;
         const sh = 0.8 + Math.max(-0.3, Math.min(0.35, (top - p.y) * 0.03));
@@ -245,7 +270,6 @@ export class UI {
         d[k + 1] = ((col >> 8) & 255) * sh;
         d[k + 2] = (col & 255) * sh;
         d[k + 3] = 255;
-        void id;
       }
     const mc = this.mapCanvas.getContext('2d')!;
     mc.putImageData(img, 0, 0);
@@ -272,6 +296,7 @@ export class UI {
       ctx.stroke();
     };
     for (const n of g.entities.npcs) dot(n.pos.x, n.pos.z, '#ffd23a', 3.5);
+    for (const a of g.avatars.values()) dot(a.body.group.position.x, a.body.group.position.z, '#4ae0ff', 4.5, true);
     for (const o of g.entities.oozes) dot(o.pos.x, o.pos.z, o.kind === 'king' ? '#ff3a3a' : '#b04aff', o.kind === 'king' ? 4.5 : 3.2);
     // quest targets
     const tq = g.quests.tracked ? QUEST_BY_ID[g.quests.tracked] : null;
@@ -313,7 +338,7 @@ export class UI {
 
   // ===================================================== DIALOG
   get modalOpen() {
-    return !!this.dialogNpc || !!this.windowOpen || this.menuVisible;
+    return !!this.dialogNpc || !!this.windowOpen || this.menuVisible || this.chatOpen;
   }
 
   openDialog(npc: Npc) {
@@ -431,6 +456,9 @@ export class UI {
       this.prChar.torso.position.y = 12 * CH_SCALE + Math.sin(t * 2) * 0.008;
       this.prRenderer.setClearColor(0x000000, 0);
       this.prRenderer.render(this.prScene, this.prCam);
+      const pc = $<HTMLCanvasElement>('portrait').getContext('2d')!;
+      pc.clearRect(0, 0, 180, 180);
+      pc.drawImage(this.prRenderer.domElement, 0, 0, 180, 180);
     }
     if (npc.pos.distanceTo(this.game.player.pos) > 6) this.closeDialog();
   }
@@ -454,7 +482,7 @@ export class UI {
     const was = this.windowOpen;
     this.windowOpen = null;
     $('window').classList.add('hidden');
-    if (was === 'settings-menu' || was === 'journal-menu' || was === 'seed') { this.showMenu(); return; }
+    if (was === 'settings-menu' || was === 'journal-menu' || was === 'seed' || (was === 'mp-menu' && this.game.state !== 'play')) { this.showMenu(); return; }
     this.game.resumeControls();
   }
 
@@ -589,6 +617,7 @@ export class UI {
     const h = `<div id="menuBtns">
       <button class="mbtn" data-a="resume">▶ Fortsetzen</button>
       <button class="mbtn" data-a="inv">🎒 Inventar</button>
+      <button class="mbtn" data-a="mp">👥 Mehrspieler</button>
       <button class="mbtn" data-a="journal">📜 Quest-Tagebuch & Steuerung</button>
       <button class="mbtn" data-a="settings">⚙ Einstellungen</button>
       <button class="mbtn" data-a="save">💾 Speichern</button>
@@ -600,6 +629,7 @@ export class UI {
       if (a === 'resume') this.closeWindow();
       if (a === 'inv') this.openInventory();
       if (a === 'journal') this.openJournal();
+      if (a === 'mp') this.openMultiplayer();
       if (a === 'settings') this.openSettings();
       if (a === 'save') { this.game.saveGame(); this.toast('Spiel gespeichert 💾'); }
       if (a === 'menu') { this.game.saveGame(); this.windowOpen = null; $('window').classList.add('hidden'); this.game.toMenu(); }
@@ -615,6 +645,7 @@ export class UI {
     const has = g.hasSave();
     const btns: [string, () => void][] = [
       [has ? '▶ Spiel fortsetzen' : '▶ Spiel starten', () => { this.hideMenu(); g.play(); }],
+      ['👥 Mehrspieler', () => this.openMultiplayer()],
       ['🌍 Neue Welt (Seed)', () => this.seedDialog()],
       ['📜 Quest-Tagebuch & Steuerung', () => { this.hideMenu(true); this.openJournal(true); }],
       ['⚙ Einstellungen', () => { this.hideMenu(true); this.openSettings(true); }],
@@ -651,6 +682,168 @@ export class UI {
   setLoading(text: string | null, frac = 0) {
     $('loading').classList.toggle('hidden', text === null);
     if (text) { $('loadText').textContent = text; $('loadFill').style.width = `${Math.round(frac * 100)}%`; }
+  }
+
+  // ===================================================== LIVE SELF PORTRAIT
+  private renderSelf(dt: number) {
+    const g = this.game;
+    if (!this.self || this.selfColor !== g.playerColor) {
+      if (this.self) this.selfScene.remove(this.self.group);
+      this.self = buildHumanoid(playerSpec(g.playerColor));
+      this.self.material.uniforms.uGamma.value = 1;
+      this.selfScene.add(this.self.group);
+      this.selfColor = g.playerColor;
+      this.selfCam.position.set(0.2, 1.42, 2.9);
+      this.selfCam.lookAt(0, 1.12, 0);
+      $('selfName').textContent = g.playerName;
+    }
+    const h = this.self;
+    const p = g.player;
+    this.selfT += dt;
+    const speed = Math.hypot(p.vel.x, p.vel.z);
+    this.selfWalk += dt * speed * 2.2;
+    setHeldItem(h, g.inv.current?.item ?? null);
+    const swinging = g.vm.anim === 'swing' || g.vm.anim === 'mine' || g.vm.anim === 'shoot' ? 1 - Math.min(1, (performance.now() % 400) / 400) : 0;
+    animateHumanoid(h, this.selfT, this.selfWalk, speed, swinging, p.pitch);
+    h.group.rotation.y = 0.35 + Math.sin(this.selfT * 0.5) * 0.12;
+    h.head.rotation.y = Math.sin(this.selfT * 0.7) * 0.25;
+    // damage / healing reaction
+    if (p.hp < this.lastHp - 0.5) { this.hitT = 0.45; $('selfFrame').className = 'hurt'; }
+    else if (p.hp > this.lastHp + 0.5) { this.healT = 0.6; $('selfFrame').className = 'heal'; }
+    this.lastHp = p.hp;
+    this.hitT = Math.max(0, this.hitT - dt);
+    this.healT = Math.max(0, this.healT - dt);
+    const m = h.material.uniforms;
+    if (this.hitT > 0) { m.uHit.value = this.hitT * 1.4; m.uHitColor.value.setRGB(1.6, 0.35, 0.3); h.group.position.x = Math.sin(this.selfT * 60) * 0.03; }
+    else if (this.healT > 0) { m.uHit.value = this.healT * 0.8; m.uHitColor.value.setRGB(0.5, 1.6, 0.6); h.group.position.x = 0; }
+    else { m.uHit.value = 0; h.group.position.x = 0; if ($('selfFrame').className) $('selfFrame').className = ''; }
+    const [sky, bl] = g.world.lightAt(p.pos.x, p.pos.y, p.pos.z);
+    m.uLocalLight.value.set(Math.max(0.55, sky), Math.min(1, Math.sqrt(bl) + 0.2));
+    if (this.dialogNpc) return; // renderer busy with the dialog portrait
+    this.prRenderer.setClearColor(0x000000, 0);
+    this.prRenderer.render(this.selfScene, this.selfCam);
+    const c = $<HTMLCanvasElement>('selfCam').getContext('2d')!;
+    c.clearRect(0, 0, 160, 160);
+    c.drawImage(this.prRenderer.domElement, 0, 0, 160, 160);
+  }
+
+  // ===================================================== CHAT
+  chatMessage(name: string, text: string, me = false) {
+    const el = document.createElement('div');
+    if (me) el.className = 'me';
+    el.innerHTML = `<b></b> `;
+    (el.firstChild as HTMLElement).textContent = name + ':';
+    el.appendChild(document.createTextNode(text));
+    this.pushChat(el);
+  }
+  chatSystem(text: string) {
+    const el = document.createElement('div');
+    el.className = 'sys';
+    el.textContent = text;
+    this.pushChat(el);
+  }
+  private pushChat(el: HTMLDivElement) {
+    const log = $('chatLog');
+    log.appendChild(el);
+    while (log.children.length > 7) log.firstChild!.remove();
+    setTimeout(() => { if (!this.chatOpen) el.style.opacity = '0'; }, 12000);
+    setTimeout(() => { if (!this.chatOpen) el.remove(); }, 13500);
+  }
+  openChat() {
+    this.chatOpen = true;
+    $('chatRow').classList.remove('hidden');
+    for (const d of Array.from($('chatLog').children) as HTMLElement[]) d.style.opacity = '1';
+    this.game.input.exitLock();
+    setTimeout(() => $<HTMLInputElement>('chatInput').focus(), 30);
+  }
+  closeChat() {
+    this.chatOpen = false;
+    $('chatRow').classList.add('hidden');
+    $<HTMLInputElement>('chatInput').blur();
+    this.game.resumeControls();
+  }
+  private submitChat() {
+    const i = $<HTMLInputElement>('chatInput');
+    this.game.sendChat(i.value);
+    i.value = '';
+    this.closeChat();
+  }
+  get chatActive() {
+    return this.chatOpen;
+  }
+
+  // ===================================================== MULTIPLAYER
+  setNetStatus(s: string) {
+    const g = this.game;
+    const el = document.getElementById('mpStatus');
+    if (el) el.textContent = s;
+    $('netInfo').textContent = g.net.online ? `👥 ${g.net.count} online · Raum ${g.net.code}` : '';
+  }
+  inviteLink(code: string) {
+    return `${location.origin}${location.pathname}?room=${code}`;
+  }
+  openMultiplayer(prefill = '') {
+    const g = this.game;
+    const fromMenu = this.menuVisible;
+    if (fromMenu) this.hideMenu(true);
+    const rooms: string[] = JSON.parse(localStorage.getItem('mvrpg-rooms') || '[]');
+    const colors = PLAYER_COLORS.map((c) => `<button class="clr ${c === g.playerColor ? 'on' : ''}" data-c="${c}" style="background:#${c.toString(16).padStart(6, '0')}"></button>`).join('');
+    const hosting = g.net.role === 'host';
+    const h = `<div class="mp">
+      <div class="set"><span>Dein Name</span><input id="mpName" maxlength="20" value="${g.playerName.replace(/"/g, '')}" style="width:170px"></div>
+      <div class="set" style="margin-top:6px"><span>Farbe</span><div class="clrs">${colors}</div></div>
+      <div class="cols" style="margin-top:12px">
+        <div class="mpbox"><div class="sec">🌍 Welt hosten (Kostenloser Server)</div>
+          <div class="info">Dein Browser wird zum Server – Peer-to-Peer über WebRTC (PeerJS), ohne Kosten. Freunde treten per Code oder Link bei.</div>
+          ${hosting ? `<div class="code">${g.net.code}</div><button class="mbtn" id="mpCopy">🔗 Einladungs-Link kopieren</button><div class="info" style="word-break:break-all">${this.inviteLink(g.net.code)}</div>` : `<button class="mbtn" id="mpHost">🖧 Welt hosten</button>`}
+        </div>
+        <div class="mpbox"><div class="sec">🚪 Server / Welt beitreten</div>
+          <div class="set"><span>Raum-Code</span><input id="mpCode" maxlength="6" value="${prefill}" placeholder="ABC123" style="width:120px;text-transform:uppercase"></div>
+          <button class="mbtn" id="mpJoin" style="margin-top:8px">➜ Beitreten</button>
+          ${rooms.length ? `<div class="info">Zuletzt: ${rooms.map((r) => `<button class="opt" data-room="${r}">${r}</button>`).join(' ')}</div>` : ''}
+        </div>
+      </div>
+      <div class="info" id="mpStatus">${g.net.status}</div>
+      ${g.net.online ? `<button class="opt" id="mpLeave">✖ Mehrspieler verlassen</button>` : ''}
+    </div>`;
+    this.openWindow('👥 Mehrspieler', fromMenu ? 'mp-menu' : 'mp', h);
+    const saveName = () => {
+      const v = $<HTMLInputElement>('mpName').value.trim().slice(0, 20);
+      if (v) { g.playerName = v; localStorage.setItem('mvrpg-name', v); $('selfName').textContent = v; }
+    };
+    $<HTMLInputElement>('mpName').onchange = saveName;
+    $('winBody').querySelectorAll<HTMLButtonElement>('.clr').forEach((b) => (b.onclick = () => {
+      g.playerColor = Number(b.dataset.c);
+      localStorage.setItem('mvrpg-color', String(g.playerColor));
+      this.openMultiplayer($<HTMLInputElement>('mpCode').value);
+    }));
+    const host = document.getElementById('mpHost');
+    if (host) host.onclick = async () => {
+      saveName(); sfx.unlock();
+      $('mpStatus').textContent = 'Starte Server …';
+      try {
+        await g.hostGame();
+        if (this.menuVisible || fromMenu) { this.windowOpen = null; $('window').classList.add('hidden'); this.menuVisible = false; g.play(); }
+        this.openMultiplayer();
+      } catch (e) { $('mpStatus').textContent = 'Konnte nicht hosten: ' + ((e as Error)?.message ?? e); }
+    };
+    const copy = document.getElementById('mpCopy');
+    if (copy) copy.onclick = async () => {
+      const link = this.inviteLink(g.net.code);
+      try { await navigator.clipboard.writeText(link); this.toast('Einladungs-Link kopiert!'); }
+      catch { prompt('Link kopieren:', link); }
+      if (navigator.share && IS_MOBILE) navigator.share({ title: 'Brisenhafen', text: 'Spiel mit mir!', url: link }).catch(() => {});
+    };
+    const join = async (code: string) => {
+      saveName(); sfx.unlock();
+      if (!/^[A-Z0-9]{4,8}$/i.test(code)) { $('mpStatus').textContent = 'Bitte einen gültigen Raum-Code eingeben.'; return; }
+      $('mpStatus').textContent = `Verbinde mit ${code.toUpperCase()} …`;
+      try { await g.joinGame(code); } catch { /* status already set */ }
+    };
+    $('mpJoin').onclick = () => join($<HTMLInputElement>('mpCode').value);
+    $('winBody').querySelectorAll<HTMLButtonElement>('[data-room]').forEach((b) => (b.onclick = () => join(b.dataset.room!)));
+    const leave = document.getElementById('mpLeave');
+    if (leave) leave.onclick = () => { g.leaveMultiplayer(); this.openMultiplayer(); };
   }
 
   // ===================================================== TOUCH
@@ -711,8 +904,8 @@ export class UI {
     hold('tJump', (v) => (g.input.touchJump = v));
     const tap = (id: string, fn: () => void) => $(id).addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); sfx.unlock(); fn(); });
     tap('tTalk', () => g.input.pressed.add('KeyE'));
-    tap('tReload', () => g.input.pressed.add('KeyR'));
-    tap('tSprint', () => { g.input.touchSprint = !g.input.touchSprint; $('tSprint').classList.toggle('on', g.input.touchSprint); });
+    tap('tBuild', () => g.toggleBuildMode());
+    tap('tChat', () => this.openChat());
     tap('tInv', () => this.openInventory());
     tap('tQuest', () => this.openJournal());
     tap('tPause', () => this.openPause());

@@ -20,7 +20,7 @@ const isMobile = typeof window !== 'undefined' && (matchMedia('(pointer: coarse)
 
 export function defaultSettings(): Settings {
   return {
-    renderDistance: isMobile ? 4 : 6,
+    renderDistance: isMobile ? 3 : 6,
     texRes: isMobile ? 32 : 64,
     texPack: 'hd',
     quality: isMobile ? 1 : 2,

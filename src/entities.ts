@@ -103,7 +103,7 @@ export class Ooze implements Body {
 }
 
 // ============================================================ Manager
-interface Drop { mesh: THREE.Mesh; item: string; n: number; vel: THREE.Vector3; t: number; coin: boolean }
+interface Drop { mesh: THREE.Mesh; item: string; n: number; vel: THREE.Vector3; t: number; coin: boolean; minis?: boolean }
 interface Particle { x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; max: number; s: number; c: THREE.Color; g: number }
 
 export class Entities {
@@ -225,6 +225,20 @@ export class Entities {
     this.group.add(mesh);
     this.drops.push({ mesh, item, n, vel: new THREE.Vector3((Math.random() - 0.5) * 3, 4 + Math.random() * 2, (Math.random() - 0.5) * 3), t: 0, coin });
   }
+
+  /** physical mini-voxel piece (carries n mini-voxels of a block item) */
+  spawnMiniDrop(item: string, n: number, color: number, x: number, y: number, z: number) {
+    const size = n >= 32 ? 0.2 : n >= 8 ? 0.16 : 0.11;
+    const mat = this.miniMats.get(color) ?? new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(0.85) });
+    this.miniMats.set(color, mat);
+    const mesh = new THREE.Mesh(this.miniGeo, mat);
+    mesh.scale.setScalar(size);
+    mesh.position.set(x, y, z);
+    this.group.add(mesh);
+    this.drops.push({ mesh, item, n, vel: new THREE.Vector3((Math.random() - 0.5) * 4, 3 + Math.random() * 3, (Math.random() - 0.5) * 4), t: 0, coin: false, minis: true });
+  }
+  private miniGeo = new THREE.BoxGeometry(1, 1, 1);
+  private miniMats = new Map<number, THREE.MeshBasicMaterial>();
 
   // ------------------------------------------------------------ monsters
   spawnOoze(kind: string, x: number, z: number, inTown: boolean) {
@@ -431,7 +445,7 @@ export class Entities {
       if (dist < 2.8 && d.t > 0.35) {
         m.position.addScaledVector(toP.normalize(), dt * 10);
         if (dist < 0.6) {
-          g.pickup(d.item, d.n);
+          if (d.minis) g.pickupMinis(d.item, d.n); else g.pickup(d.item, d.n);
           d.t = -999;
         }
       } else {
@@ -443,6 +457,7 @@ export class Entities {
         if (!g.world.isSolid(m.position.x, m.position.y, nz)) m.position.z = nz; else d.vel.z = 0;
       }
       m.rotation.y += dt * 2.5;
+      if (d.minis) m.rotation.x += dt * 1.7;
       if (d.t > 120) d.t = -999;
     }
     for (const d of this.drops) if (d.t < -100) this.group.remove(d.mesh);

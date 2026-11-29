@@ -13,6 +13,7 @@ export const BIOME_NAMES: Record<Biome, string> = {
 };
 
 export const RUINS = { x: -196, z: 64 };
+export interface GenColumn { data: Uint8Array; hs: Int16Array; margin: number; natural: Uint8Array }
 
 export class WorldGen {
   n: Simplex;
@@ -92,7 +93,7 @@ export class WorldGen {
     return 'plains';
   }
 
-  generateChunk(cx: number, cz: number): Uint8Array {
+  generateChunk(cx: number, cz: number): GenColumn {
     const data = new Uint8Array(CS * CS * H);
     const x0 = cx * CS, z0 = cz * CS;
     // heights with margin for trees
@@ -148,14 +149,14 @@ export class WorldGen {
           if (top === B.GRASS) {
             if (r < 0.012) data[idx(lx, h + 1, lz)] = B.FLOWER_RED;
             else if (r < 0.024) data[idx(lx, h + 1, lz)] = B.FLOWER_YELLOW;
-            else if (r < (biome === 'forest' ? 0.1 : 0.16)) data[idx(lx, h + 1, lz)] = B.TUFT;
+            else if (r < 0.035) data[idx(lx, h + 1, lz)] = B.TUFT;
           } else if (top === B.SAND && biome === 'desert' && r < 0.006) {
             const ch = 2 + Math.floor(hash2(wx, wz, 78) * 3);
             for (let y = h + 1; y <= h + ch; y++) data[idx(lx, y, lz)] = B.CACTUS;
           }
         } else if (biome === 'town' && h === GY) {
           const r = hash2(wx, wz, 77);
-          if (r < 0.06) data[idx(lx, h + 1, lz)] = B.TUFT;
+          if (r < 0.015) data[idx(lx, h + 1, lz)] = B.TUFT;
           else if (r < 0.075) data[idx(lx, h + 1, lz)] = r < 0.068 ? B.FLOWER_RED : B.FLOWER_YELLOW;
         }
       }
@@ -188,7 +189,15 @@ export class WorldGen {
       // clear plants/trees above ground in building zones handled by explicit air
       for (let i = 0; i < tc.length; i += 4) data[idx(tc[i], tc[i + 1], tc[i + 2])] = tc[i + 3];
     }
-    return data;
+    // columns whose surface may be smoothed on the mini-voxel grid
+    const natural = new Uint8Array(CS * CS);
+    const ruins = Math.abs(x0 + 8 - RUINS.x) < 40 && Math.abs(z0 + 8 - RUINS.z) < 40;
+    for (let lz = 0; lz < CS; lz++)
+      for (let lx = 0; lx < CS; lx++) {
+        const b = bs[lx + M + (lz + M) * W];
+        if (b !== 'town' && !(ruins && Math.abs(x0 + lx - RUINS.x) <= 13 && Math.abs(z0 + lz - RUINS.z) <= 13) && this.townFactor(x0 + lx, z0 + lz) < 0.6) natural[lx + lz * CS] = 1;
+      }
+    return { data, hs, margin: M, natural };
   }
 
   private setIn(data: Uint8Array, x: number, y: number, z: number, id: number, overwrite = false) {

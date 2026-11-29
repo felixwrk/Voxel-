@@ -33,7 +33,16 @@ function voronoi(x: number, y: number, n: number, seed: number) {
   return [id, second - best] as const;
 }
 
-const P: Partial<Record<TileName, Painter>> = {};
+const P: Record<string, Painter> = {};
+
+/** Mosaic painter: one cell per mini-voxel (4×4 per block), each with its own shade + bevel */
+const mosaic = (pal: number[], salt: number, grain = 0.05): Painter => (x, y, s) => {
+  const cx = x >> 2, cy = y >> 2;
+  const r0 = r(cx, cy, s + salt);
+  const base = hex(pal[Math.floor(r0 * pal.length)]);
+  return { c: shade(base, 1 - grain + r(x, y, s + salt + 1) * grain * 2), g: cx + cy * 4 };
+};
+
 
 P.brick = (x, y, s) => {
   const row = Math.floor(y / 4);
@@ -64,7 +73,8 @@ P.beam = (x, y, s) => {
   if (x === 0 || x === 15) return { c: hex(0x3d2614), g: -1 };
   return { c: shade(base, 1 + g), g: Math.floor(x / 5) };
 };
-P.stone = (x, y, s) => {
+P.stone = mosaic([0x9a9a9e, 0x8a8a8f, 0xa8a8ab, 0x7f7f85, 0x939398], 11, 0.05);
+P.stone_old = (x, y, s) => {
   const [id, e] = voronoi(x, y, 6, s);
   const base = mix(hex(0x8e8e8e), hex(0x7a7a7d), r(id, 0, s));
   if (e < 0.7) return { c: shade(base, 0.78), g: -1 };
@@ -87,29 +97,44 @@ P.floor = (x, y, s) => {
   const base = (Math.floor(x / 8) + Math.floor(y / 8)) % 2 ? hex(0xc2b8a5) : hex(0xa89c86);
   return { c: shade(base, 0.94 + r(x, y, s) * 0.1), g: id };
 };
-P.dirt = (x, y, s) => {
+P.dirt_old = (x, y, s) => {
   const v = r(x, y, s);
   const base = v > 0.85 ? hex(0x6e4a2f) : v < 0.1 ? hex(0x9c6d47) : hex(0x8a5d3b);
   return { c: shade(base, 0.92 + r(x, y, s + 1) * 0.12), g: 0 };
 };
-P.grass_top = (x, y, s) => {
+P.grass_old = (x, y, s) => {
   const v = r(x, y, s);
   const base = v > 0.8 ? hex(0x64a03e) : v < 0.15 ? hex(0x467e2a) : hex(0x568f36);
   return { c: shade(base, 0.9 + r(x, y, s + 2) * 0.15), g: 0 };
 };
+P.grass_top = mosaic([0x6ea036, 0x5e9030, 0x7eae3e, 0x4f8028, 0x8cb848, 0x669a34, 0x78a83a], 3, 0.04);
+P.tallgrass = (x, y, s) => {
+  const cx = x >> 2;
+  const base = [0x5f9a32, 0x72ad3a, 0x52892a, 0x86b844, 0x66a034][Math.floor(r(cx, 1, s + 21) * 5)];
+  const tip = y < 5 ? 1.08 : y > 11 ? 0.84 : 1;
+  return { c: shade(hex(base), tip * (0.95 + r(x, y >> 1, s) * 0.1)), g: cx };
+};
+P.drygrass = (x, y, s) => {
+  const cx = x >> 2;
+  const base = [0xb8c058, 0xa8b44c, 0xc8c868, 0x98a844][Math.floor(r(cx, 1, s + 23) * 4)];
+  return { c: shade(hex(base), (y < 5 ? 1.15 : y > 11 ? 0.85 : 1) * (0.95 + r(x, y >> 1, s) * 0.1)), g: cx };
+};
+P.dirt = mosaic([0xa8703e, 0x96602f, 0xb87e48, 0x8a5a2e, 0xc48c52, 0x9c6838], 5, 0.05);
+P.sand = mosaic([0xf0dca0, 0xe6cf8e, 0xf5e4b0, 0xdcc382, 0xeedb9a], 7, 0.03);
+P.snow = mosaic([0xf6f9fc, 0xeaf1f7, 0xffffff, 0xe0eaf2], 9, 0.02);
 P.grass_side = (x, y, s) => {
   const depth = 3 + Math.floor(r(x, 0, s) * 3);
   if (y < depth) return P.grass_top!(x, y, s);
   if (y === depth) return { c: hex(0x4b7a2a), g: -1 };
   return P.dirt!(x, y, s);
 };
-P.snow = (x, y, s) => ({ c: shade(hex(0xf1f5fa), 0.95 + r(x, y, s) * 0.06), g: 0 });
+P.snow_old = (x, y, s) => ({ c: shade(hex(0xf1f5fa), 0.95 + r(x, y, s) * 0.06), g: 0 });
 P.snow_side = (x, y, s) => {
   const depth = 4 + Math.floor(r(x, 0, s) * 3);
   if (y < depth) return P.snow!(x, y, s);
   return P.dirt!(x, y, s);
 };
-P.sand = (x, y, s) => {
+P.sand_old = (x, y, s) => {
   const v = r(x, y, s);
   return { c: v > 0.9 ? hex(0xc9b47c) : shade(hex(0xe2d29b), 0.95 + v * 0.08), g: 0 };
 };
@@ -119,7 +144,8 @@ P.sandstone = (x, y, s) => {
   return { c: shade(mix(hex(0xdcc58e), hex(0xd3b97c), r(band, 0, s)), 0.95 + r(x, y, s) * 0.08), g: band };
 };
 P.sandstone_top = (x, y, s) => ({ c: shade(hex(0xdcc58e), 0.95 + r(x, y, s) * 0.08), g: 0 });
-P.gravel = (x, y, s) => {
+P.gravel = mosaic([0x9a8f86, 0x857a71, 0xaaa096, 0x766c64], 13, 0.06);
+P.gravel_old = (x, y, s) => {
   const [id, e] = voronoi(x, y, 14, s + 5);
   if (e < 0.6) return { c: hex(0x6b625c), g: -1 };
   return { c: shade([hex(0x8c8079), hex(0x9e958c), hex(0x786e66)][id % 3], 0.95 + r(x, y, s) * 0.1), g: id };
@@ -140,22 +166,26 @@ P.log_side = (x, y, s) => {
   return { c: shade(base, 0.92 + r(x, y, s) * 0.12), g: Math.floor(x / 4) };
 };
 const leafPainter = (light: number, dark: number, holes: number, snowy = false): Painter => (x, y, s) => {
-  const cx = Math.floor(x / 2), cy = Math.floor(y / 2);
+  const cx = Math.floor(x / 4) * 2 + (((x >> 1) & 1) && ((y >> 1) & 1) ? 1 : 0), cy = Math.floor(y / 4);
   const v = r(cx, cy, s);
   if (v < holes) return { c: [0, 0, 0, 0], g: -1 };
   if (snowy && r(cx, cy, s + 9) > 0.55) return { c: shade(hex(0xeef4f6), 0.95 + r(x, y, s) * 0.05), g: cx + cy * 8 };
   const base = mix(hex(light), hex(dark), r(cx, cy, s + 4));
   return { c: shade(base, 0.85 + r(x, y, s) * 0.25), g: cx + cy * 8 };
 };
-P.leaves = leafPainter(0x4f9334, 0x2f6a22, 0.14);
-P.pine_leaves = leafPainter(0x2f6b3e, 0x1f4a2c, 0.1);
-P.snow_leaves = leafPainter(0x2f6b3e, 0x1f4a2c, 0.1, true);
+P.leaves = leafPainter(0x5aa83a, 0x2f7a2a, 0.04);
+P.pine_leaves = leafPainter(0x2f6b3e, 0x1f4a2c, 0.05);
+P.snow_leaves = leafPainter(0x2f6b3e, 0x1f4a2c, 0.05, true);
 P.glass = (x, y) => {
   // window with wooden frame + muntins (4 panes)
   if (x === 0 || y === 0 || x === 15 || y === 15) return { c: hex(0x6a4428), g: -1 };
   if (x === 7 || x === 8 || y === 7 || y === 8) return { c: hex(0x7d5231), g: 5 };
   const streak = (x + y) % 11 === 0 || (x + y) % 11 === 1;
   return { c: streak ? hex(0xffffff, 120) : hex(0xbfe3f2, 55), g: 1 };
+};
+P.glass_pane = (x, y) => {
+  const streak = (x + y) % 9 === 0 || (x + y) % 9 === 1;
+  return { c: streak ? hex(0xffffff, 110) : hex(0xc8e8f5, 60), g: 1 };
 };
 P.roof = (x, y, s) => {
   const row = Math.floor(y / 4);
@@ -172,6 +202,7 @@ P.plaster = (x, y, s) => {
 };
 const ore = (col: number): Painter => (x, y, s) => {
   const st = P.stone!(x, y, s);
+  void 0;
   const blob = r(Math.floor(x / 3), Math.floor(y / 3), s + 77);
   if (blob > 0.72 && st.g >= 0) return { c: shade(hex(col), 0.85 + r(x, y, s) * 0.3), g: 100 + Math.floor(x / 3) + Math.floor(y / 3) * 6 };
   return st;

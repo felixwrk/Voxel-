@@ -1,61 +1,76 @@
 import * as THREE from 'three';
 import type { World } from './world';
 
+// AABB physics against the mini-voxel grid (0.25 units). Small steps of up to
+// half a block are climbed automatically so smooth mini-voxel slopes feel natural.
+
 export interface Body {
   pos: THREE.Vector3; // feet centre
   vel: THREE.Vector3;
-  hw: number; // half width
-  h: number;  // height
+  hw: number;
+  h: number;
   onGround: boolean;
 }
 
+const Q = 4;
 function collides(w: World, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) {
-  for (let x = Math.floor(x0); x <= Math.floor(x1); x++)
-    for (let y = Math.floor(y0); y <= Math.floor(y1); y++)
-      for (let z = Math.floor(z0); z <= Math.floor(z1); z++) if (w.isSolid(x, y, z)) return true;
+  const ax = Math.floor(x0 * Q), bx = Math.floor(x1 * Q);
+  const ay = Math.floor(y0 * Q), by = Math.floor(y1 * Q);
+  const az = Math.floor(z0 * Q), bz = Math.floor(z1 * Q);
+  for (let y = ay; y <= by; y++)
+    for (let z = az; z <= bz; z++)
+      for (let x = ax; x <= bx; x++) if (w.isSolidMini(x, y, z)) return true;
   return false;
 }
 
-/** Axis separated AABB movement against voxel grid. Returns horizontal blocked flag. */
 export function moveBody(w: World, b: Body, dt: number, autoStep = false): { blocked: boolean; landedVel: number } {
   const e = 0.001;
   let blocked = false;
   let landedVel = 0;
   const p = b.pos;
-  const steps = Math.ceil((Math.abs(b.vel.x) + Math.abs(b.vel.y) + Math.abs(b.vel.z)) * dt / 0.4) || 1;
+  const steps = Math.ceil(((Math.abs(b.vel.x) + Math.abs(b.vel.y) + Math.abs(b.vel.z)) * dt) / 0.2) || 1;
   const sdt = dt / steps;
+  const box = (x: number, y: number, z: number) => collides(w, x - b.hw + e, y + e, z - b.hw + e, x + b.hw - e, y + b.h - e, z + b.hw - e);
+  const tryStep = (nx: number, nz: number): boolean => {
+    if (!b.onGround) return false;
+    for (const s of autoStep ? [0.25, 0.5, 0.75, 1.0] : [0.25, 0.5]) {
+      if (!box(nx, p.y + s, nz) && !box(p.x, p.y + s, p.z)) {
+        p.y += s;
+        return true;
+      }
+    }
+    return false;
+  };
   for (let s = 0; s < steps; s++) {
     // Y
-    let ny = p.y + b.vel.y * sdt;
-    if (collides(w, p.x - b.hw + e, ny, p.z - b.hw + e, p.x + b.hw - e, ny + b.h - e, p.z + b.hw - e)) {
+    const ny = p.y + b.vel.y * sdt;
+    if (box(p.x, ny, p.z)) {
       if (b.vel.y < 0) {
-        ny = Math.floor(ny) + 1;
+        p.y = Math.floor(ny * Q + 1) / Q;
+        if (box(p.x, p.y, p.z)) p.y = Math.ceil(ny * Q) / Q;
         if (!b.onGround) landedVel = b.vel.y;
         b.onGround = true;
-      } else ny = Math.ceil(ny + b.h) - 1 - b.h - e;
+      } else {
+        p.y = Math.ceil((ny + b.h) * Q - 1) / Q - b.h - e;
+      }
       b.vel.y = 0;
-    } else b.onGround = false;
-    p.y = ny;
+    } else {
+      p.y = ny;
+      b.onGround = false;
+      if (b.vel.y <= 0 && box(p.x, p.y - 0.02, p.z)) b.onGround = true;
+    }
     // X
     const nx = p.x + b.vel.x * sdt;
-    if (collides(w, nx - b.hw, p.y + e, p.z - b.hw + e, nx + b.hw, p.y + b.h - e, p.z + b.hw - e)) {
-      if (autoStep && b.onGround && !collides(w, nx - b.hw, p.y + 1 + e, p.z - b.hw + e, nx + b.hw, p.y + 1 + b.h - e, p.z + b.hw - e)) {
-        p.y += 1;
-        p.x = nx;
-      } else { b.vel.x = 0; blocked = true; }
+    if (box(nx, p.y, p.z)) {
+      if (tryStep(nx, p.z)) p.x = nx;
+      else { b.vel.x = 0; blocked = true; }
     } else p.x = nx;
     // Z
     const nz = p.z + b.vel.z * sdt;
-    if (collides(w, p.x - b.hw + e, p.y + e, nz - b.hw, p.x + b.hw - e, p.y + b.h - e, nz + b.hw)) {
-      if (autoStep && b.onGround && !collides(w, p.x - b.hw + e, p.y + 1 + e, nz - b.hw, p.x + b.hw - e, p.y + 1 + b.h - e, nz + b.hw)) {
-        p.y += 1;
-        p.z = nz;
-      } else { b.vel.z = 0; blocked = true; }
+    if (box(p.x, p.y, nz)) {
+      if (tryStep(p.x, nz)) p.z = nz;
+      else { b.vel.z = 0; blocked = true; }
     } else p.z = nz;
   }
   return { blocked, landedVel };
-}
-
-export function overlapsBlock(b: Body, x: number, y: number, z: number) {
-  return x + 1 > b.pos.x - b.hw && x < b.pos.x + b.hw && y + 1 > b.pos.y && y < b.pos.y + b.h && z + 1 > b.pos.z - b.hw && z < b.pos.z + b.hw;
 }

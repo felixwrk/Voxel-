@@ -69,25 +69,23 @@ export function makeTerrainMaterial(tex: THREE.DataArrayTexture, mode: 'opaque' 
     vertexShader: /* glsl */ `
       in float layer;
       in vec3 light;   // ao, sky, block
-      in vec3 tint;
       out vec2 vUv;
       flat out float vLayer;
       out vec3 vLight;
-      out vec3 vTint;
       out vec3 vN;
       out vec3 vW;
       uniform float uTime;
       void main() {
-        vUv = uv;
         vLayer = layer;
         vLight = light;
-        vTint = tint;
         vN = normal;
         vec3 p = position;
-        // waving leaves (layer index of leaves set by define)
+        vec4 w0 = modelMatrix * vec4(p, 1.0);
+        // world-space texture coordinates: one texture tile per block, 4×4 mini cells
+        vUv = abs(normal.x) > 0.5 ? vec2(w0.z * sign(normal.x), -w0.y) : abs(normal.y) > 0.5 ? vec2(w0.x, w0.z) : vec2(-w0.x * sign(normal.z), -w0.y);
         if (layer == ${TILE.leaves}.0 || layer == ${TILE.pine_leaves}.0) {
-          p.x += sin(uTime * 1.7 + position.z * 0.7 + position.y) * 0.035;
-          p.z += cos(uTime * 1.3 + position.x * 0.6) * 0.03;
+          p.x += sin(uTime * 1.7 + w0.z * 0.7 + w0.y) * 0.03;
+          p.z += cos(uTime * 1.3 + w0.x * 0.6) * 0.025;
         }
         vec4 w = modelMatrix * vec4(p, 1.0);
         vW = w.xyz;
@@ -101,14 +99,15 @@ export function makeTerrainMaterial(tex: THREE.DataArrayTexture, mode: 'opaque' 
       in vec2 vUv;
       flat in float vLayer;
       in vec3 vLight;
-      in vec3 vTint;
       in vec3 vN;
       in vec3 vW;
       out vec4 outColor;
       void main() {
-        vec4 t = texture(uTex, vec3(vUv, vLayer));
+        // nudge inside the face so fract() never lands exactly on a tile seam
+        vec2 uv = vUv;
+        vec4 t = textureGrad(uTex, vec3(fract(uv), vLayer), dFdx(uv), dFdy(uv));
         ${mode === 'opaque' ? 'if (t.a < 0.5) discard;' : 'if (t.a < 0.02) discard;'}
-        vec3 base = t.rgb * vTint;
+        vec3 base = t.rgb;
         float ao = vLight.x;
         vec3 L = voxelLight(normalize(vN), vLight.y, vLight.z, vW);
         // wet streets get a subtle sheen
@@ -133,13 +132,11 @@ export function makeWaterMaterial(tex: THREE.DataArrayTexture, waterLayer: numbe
       out vec3 vLight;
       out vec3 vW;
       out vec3 vN;
-      out vec2 vUv;
       uniform float uTime;
       void main() {
         vec3 p = position;
         vLight = light;
         vN = normal;
-        vUv = uv;
         vec4 w = modelMatrix * vec4(p, 1.0);
         if (normal.y > 0.5) w.y += sin(uTime * 1.6 + w.x * 0.8) * 0.04 + cos(uTime * 1.2 + w.z * 0.7) * 0.04 - 0.1;
         vW = w.xyz;
@@ -153,7 +150,6 @@ export function makeWaterMaterial(tex: THREE.DataArrayTexture, waterLayer: numbe
       in vec3 vLight;
       in vec3 vW;
       in vec3 vN;
-      in vec2 vUv;
       out vec4 outColor;
       void main() {
         vec2 uv = fract(vW.xz * 0.5 + vec2(uTime * 0.03, uTime * 0.02));
@@ -181,7 +177,7 @@ export function makeWaterMaterial(tex: THREE.DataArrayTexture, waterLayer: numbe
 export function makeModelMaterial(instanced: boolean, opts: { emissiveBoost?: number; transparent?: boolean; opacity?: number } = {}): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
-    uniforms: { ...LU, uLocalLight: { value: new THREE.Vector2(1, 0) }, uEmBoost: { value: opts.emissiveBoost ?? 2.2 }, uOpacity: { value: opts.opacity ?? 1 }, uHit: { value: 0 }, uGamma: { value: 0 } },
+    uniforms: { ...LU, uLocalLight: { value: new THREE.Vector2(1, 0) }, uEmBoost: { value: opts.emissiveBoost ?? 2.2 }, uOpacity: { value: opts.opacity ?? 1 }, uHit: { value: 0 }, uHitColor: { value: new THREE.Color(1.6, 0.4, 0.35) }, uGamma: { value: 0 } },
     transparent: !!opts.transparent,
     depthWrite: !opts.transparent,
     vertexShader: /* glsl */ `
@@ -210,6 +206,7 @@ export function makeModelMaterial(instanced: boolean, opts: { emissiveBoost?: nu
       uniform float uOpacity;
       uniform float uHit;
       uniform float uGamma;
+      uniform vec3 uHitColor;
       in vec3 vC;
       in float vE;
       in vec3 vN;
@@ -220,7 +217,7 @@ export function makeModelMaterial(instanced: boolean, opts: { emissiveBoost?: nu
         vec3 L = voxelLight(vN, vL.x, vL.y, vW);
         float fl = 1.0 + uFlicker * 0.15 * sin(uTime * 11.0 + vW.x * 5.0) * sin(uTime * 7.0 + vW.z * 3.0);
         vec3 col = mix(vC * L, vC * uEmBoost * fl, vE);
-        col = mix(col, vec3(1.6, 0.4, 0.35), uHit);
+        col = mix(col, uHitColor, uHit);
         col = applyFog(col, vW);
         col = mix(col, pow(max(col, 0.0) * 1.1, vec3(1.0 / 2.2)), uGamma);
         outColor = vec4(col, uOpacity);

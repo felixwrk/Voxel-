@@ -17,6 +17,7 @@ export interface CharSpec {
 
 export interface Humanoid {
   group: THREE.Group;
+  hand: THREE.Group;
   head: THREE.Object3D; torso: THREE.Object3D; armL: THREE.Object3D; armR: THREE.Object3D; legL: THREE.Object3D; legR: THREE.Object3D;
   material: THREE.ShaderMaterial;
   height: number;
@@ -37,7 +38,7 @@ export function shadeHex(c: number, f: number) {
   return (r << 16) | (g << 8) | b;
 }
 
-export function buildHumanoid(spec: CharSpec): Humanoid {
+export function buildHumanoid(spec: CharSpec, mat = makeModelMaterial(false)): Humanoid {
   const head = new VoxelModel(10, 12, 10);
   const torso = new VoxelModel(10, 12, 6);
   const armL = new VoxelModel(4, 12, 4);
@@ -65,7 +66,6 @@ export function buildHumanoid(spec: CharSpec): Humanoid {
   }
   spec.paint?.({ head, torso, armL, armR, legL, legR });
 
-  const mat = makeModelMaterial(false);
   const s = CH_SCALE;
   const mk = (m: VoxelModel, pivot: [number, number, number]) => new THREE.Mesh(m.build(s, pivot, 0.05), mat);
   const group = new THREE.Group();
@@ -86,6 +86,9 @@ export function buildHumanoid(spec: CharSpec): Humanoid {
   armRm.position.set(7 * s, 12 * s, 0);
   torsoM.add(armLm, armRm);
   group.add(legLm, legRm, torsoM);
+  const hand = new THREE.Group();
+  hand.position.set(0, -11 * s, 1 * s);
+  armRm.add(hand);
   if (spec.held) {
     const hm = heldItem(spec.held);
     const held = new THREE.Mesh(hm.build(s, [1, 6, 1]), mat);
@@ -93,7 +96,7 @@ export function buildHumanoid(spec: CharSpec): Humanoid {
     held.rotation.x = spec.held === 'staff' || spec.held === 'spear' ? 0 : -1.2;
     armRm.add(held);
   }
-  return { group, head: headM, torso: torsoM, armL: armLm, armR: armRm, legL: legLm, legR: legRm, material: mat, height: 34 * s };
+  return { group, hand, head: headM, torso: torsoM, armL: armLm, armR: armRm, legL: legLm, legR: legRm, material: mat, height: 34 * s };
 }
 
 function heldItem(kind: NonNullable<CharSpec['held']>): VoxelModel {
@@ -130,6 +133,24 @@ function heldItem(kind: NonNullable<CharSpec['held']>): VoxelModel {
 }
 
 // ---------------------------------------------------------------- NPC looks
+/** the player's adventurer (also used for other players in multiplayer) */
+export const PLAYER_COLORS = [0x2f6aa8, 0xa83a32, 0x3a8a4a, 0x8a4ab0, 0xd08a2a, 0x2a9a9a, 0xc04a8a, 0x5a5a6a];
+export function playerSpec(color: number): CharSpec {
+  return {
+    skin: 0xf0c09a, hair: 0x5a3a22, shirt: color, pants: 0x5a4632, shoes: 0x2e2016,
+    paint: ({ head, torso, armL, armR }) => {
+      head.box(0, 8, 0, 9, 9, 9, 0x5a3a22);
+      head.box(0, 4, 0, 9, 9, 2, 0x5a3a22);
+      head.box(1, 9, 1, 8, 9, 8, 0x6a4a2a);
+      torso.box(0, 1, 0, 9, 2, 5, 0x6b4426); // belt
+      torso.box(4, 1, 5, 5, 2, 5, C.gold);
+      torso.box(1, 3, 0, 2, 11, 0, 0x6b4426); // strap
+      torso.box(3, 9, 5, 6, 11, 5, shadeHex(color, 0.7));
+      for (const a of [armL, armR]) a.box(0, 2, 0, 3, 3, 3, 0x6b4426);
+    },
+  };
+}
+
 export const NPC_SPECS: Record<string, CharSpec> = {
   gustav: {
     skin: 0xe6a77c, hair: 0xe6a77c, shirt: 0xd9b23a, pants: 0x5a3a22, shoes: 0x2e1e12,

@@ -202,7 +202,7 @@ export class Sky {
     this.lightDir.copy(isMoon ? this.sunDir.clone().negate() : this.sunDir);
     LU.uSunDir.value.copy(this.lightDir);
     LU.uSunColor.value.copy(isMoon ? moonCol : sunCol);
-    const amb = col(0.42, 0.48, 0.62).multiplyScalar(0.22 + day * 0.95).lerp(col(0.06, 0.08, 0.14), night * 0.85);
+    const amb = col(0.56, 0.6, 0.74).multiplyScalar(0.2 + day * 1.0).lerp(col(0.06, 0.08, 0.14), night * 0.85);
     amb.lerp(col(0.5, 0.42, 0.42), golden * 0.35);
     amb.multiplyScalar(1 - dark * 0.25);
     LU.uSkyAmb.value.copy(amb);
@@ -322,12 +322,7 @@ export class Sky {
       y -= speed * dt * (0.8 + ph * 0.4);
       if (isSnow) { x += Math.sin(y * 0.7 + ph * 10) * dt * 0.8; z += Math.cos(y * 0.6 + ph * 7) * dt * 0.6; }
       else x += dt * 2 * this.w.dark;
-      const top = this.world.chunkAt(x, z);
-      let ground = -1e9;
-      if (top) {
-        const ci = Math.floor(x) - top.cx * 16 + (Math.floor(z) - top.cz * 16) * 16;
-        ground = Math.max(top.topAny[ci], 0) + 1;
-      }
+      const ground = this.world.groundY(x, z);
       if (y < ground || y < cam.y - 14 || Math.abs(x - cam.x) > 20 || Math.abs(z - cam.z) > 20) {
         if (y < ground && !isSnow && Math.random() < 0.15 && Math.abs(x - cam.x) < 9 && Math.abs(z - cam.z) < 9) this.onSplash?.(x, ground, z);
         this.resetDrop(i, cam, false);

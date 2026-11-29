@@ -7,6 +7,8 @@ export class Inventory {
   selected = 0;
   coins = 0;
   pistolMag = 7;
+  /** loose mini-voxel pieces per block item (64 = 1 block) */
+  minis: Record<string, number> = {};
   onChange?: () => void;
 
   static starter(): Inventory {
@@ -78,10 +80,31 @@ export class Inventory {
     this.slots[b] = t;
     this.onChange?.();
   }
-  serialize() {
-    return { slots: this.slots, selected: this.selected, coins: this.coins, mag: this.pistolMag };
+  /** add loose mini-voxels; every 64 form a full block item */
+  addMinis(item: string, n: number) {
+    let m = (this.minis[item] ?? 0) + n;
+    const blocks = Math.floor(m / 64);
+    m -= blocks * 64;
+    this.minis[item] = m;
+    if (blocks) this.add(item, blocks);
+    else this.onChange?.();
   }
-  load(d: { slots: (Slot | null)[]; selected: number; coins: number; mag: number }) {
+  /** take one mini-voxel (breaks a block into 64 pieces if needed) */
+  takeMini(item: string): boolean {
+    if ((this.minis[item] ?? 0) > 0) { this.minis[item]--; this.onChange?.(); return true; }
+    if (!this.remove(item, 1)) return false;
+    this.minis[item] = 63;
+    this.onChange?.();
+    return true;
+  }
+  totalMinis(item: string) {
+    return this.count(item) * 64 + (this.minis[item] ?? 0);
+  }
+  serialize() {
+    return { slots: this.slots, selected: this.selected, coins: this.coins, mag: this.pistolMag, minis: this.minis };
+  }
+  load(d: { slots: (Slot | null)[]; selected: number; coins: number; mag: number; minis?: Record<string, number> }) {
+    this.minis = d.minis ?? {};
     this.slots = d.slots.map((s) => (s && ITEMS[s.item] ? s : null));
     while (this.slots.length < 36) this.slots.push(null);
     this.selected = d.selected ?? 0;

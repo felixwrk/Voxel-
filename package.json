@@ -1,8 +1,8 @@
 {
   "name": "microvoxel-rpg-world",
   "private": true,
-  "version": "1.0.0",
-  "description": "Mikro-Voxel 3D Action-RPG für Browser (Desktop & Smartphone) – Three.js + Vite + TypeScript",
+  "version": "2.0.0",
+  "description": "Mikro-Voxel 3D Action-RPG f\u00fcr Browser (Desktop & Smartphone) \u2013 Three.js + Vite + TypeScript",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -13,7 +13,8 @@
     "screenshots": "node scripts/screenshots.mjs"
   },
   "dependencies": {
-    "three": "^0.187.0"
+    "three": "^0.187.0",
+    "peerjs": "^1.5.4"
   },
   "devDependencies": {
     "@types/three": ">=0.180.0",

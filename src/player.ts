@@ -62,8 +62,8 @@ export class Player implements Body {
     this.pitch = THREE.MathUtils.clamp(this.pitch - inp.lookDY, -1.55, 1.55);
     inp.lookDX = inp.lookDY = 0;
 
-    this.inWater = w.getBlock(Math.floor(this.pos.x), Math.floor(this.pos.y + 0.4), Math.floor(this.pos.z)) === B.WATER;
-    this.headInWater = w.getBlock(Math.floor(this.pos.x), Math.floor(this.pos.y + this.eye), Math.floor(this.pos.z)) === B.WATER;
+    this.inWater = w.materialAt(this.pos.x, this.pos.y + 0.4, this.pos.z) === B.WATER;
+    this.headInWater = w.materialAt(this.pos.x, this.pos.y + this.eye, this.pos.z) === B.WATER;
 
     // movement
     let mx = inp.moveX, mz = inp.moveZ;

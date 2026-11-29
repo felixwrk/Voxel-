@@ -15,31 +15,34 @@
 
     <!-- ================= HUD ================= -->
     <div id="hud" class="hidden">
+      <div id="status">
+        <div id="selfFrame"><canvas id="selfCam" width="160" height="160"></canvas><div id="selfName"></div></div>
+        <div id="statusBars">
+          <div class="bar hp"><div class="fill" id="hpFill"></div><span id="hpText">HP 100</span></div>
+          <div class="bar food"><div class="fill" id="foodFill"></div><span id="foodText">Food 94</span></div>
+          <div id="coins">⛁ 0</div>
+        </div>
+      </div>
       <div id="tracker">
-        <div id="fps"></div>
         <div id="trackTitle"></div>
         <div id="trackProg"></div>
-      </div>
-      <div id="bars">
-        <div class="bar hp"><div class="fill" id="hpFill"></div><span id="hpText">HP 100</span></div>
-        <div class="bar food"><div class="fill" id="foodFill"></div><span id="foodText">Food 94</span></div>
-        <div id="coins">⛁ 0</div>
       </div>
       <div id="mapWrap">
         <canvas id="minimap" width="150" height="150"></canvas>
         <div id="compass"></div>
-        <div id="clock"></div>
       </div>
+      <div id="mapInfo"><div id="clock"></div><div id="modeInfo"></div><div id="netInfo"></div></div>
       <div id="crosshair"><i></i><i></i><i></i><i></i></div>
       <div id="mineBar"><div></div></div>
       <div id="prompt"></div>
       <div id="toasts"></div>
       <div id="floats"></div>
+      <div id="chat"><div id="chatLog"></div><div id="chatRow" class="hidden"><input id="chatInput" maxlength="160" placeholder="Nachricht … (Enter senden)" autocomplete="off"><button id="chatSend">➤</button></div></div>
       <div id="hotbarWrap">
         <div id="itemLabel"></div>
         <div id="hotbar"></div>
       </div>
-      <div id="version">Brisenhafen v1.0 · Mikro-Voxel RPG</div>
+      <div id="fps"></div>
       <div id="underwater"></div>
     </div>
 
@@ -47,18 +50,16 @@
     <div id="touch" class="hidden">
       <div id="lookZone"></div>
       <div id="stick"><div id="stickKnob"></div></div>
-      <div id="tbtns">
-        <button id="tAttack" class="tb big">⚔</button>
-        <button id="tUse" class="tb">▣</button>
-        <button id="tJump" class="tb">⤒</button>
-        <button id="tTalk" class="tb talk hidden">💬</button>
-      </div>
+      <button id="tJump" class="tb big" aria-label="Springen">⤒</button>
+      <button id="tAttack" class="tb main" aria-label="Angreifen / Abbauen">⚔</button>
+      <button id="tUse" class="tb" aria-label="Platzieren / Benutzen / Nachladen">▣</button>
+      <button id="tTalk" class="tb talk hidden" aria-label="Interagieren">💬</button>
+      <button id="tBuild" class="tb small mode" aria-label="Bau-Modus">▦</button>
       <div id="ttop">
-        <button id="tReload" class="tb small">↻</button>
-        <button id="tSprint" class="tb small">»</button>
-        <button id="tInv" class="tb small">🎒</button>
-        <button id="tQuest" class="tb small">📜</button>
-        <button id="tPause" class="tb small">II</button>
+        <button id="tInv" class="tb small" aria-label="Inventar">🎒</button>
+        <button id="tQuest" class="tb small" aria-label="Quests">📜</button>
+        <button id="tChat" class="tb small" aria-label="Chat">✉</button>
+        <button id="tPause" class="tb small" aria-label="Pause">II</button>
       </div>
     </div>
 
